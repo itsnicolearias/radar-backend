@@ -282,3 +282,7 @@ Integration tests focus on API endpoints with real database interactions to ensu
 ## License
 
 ISC
+
+## Ubicación de eventos
+
+Consultar el [contrato del selector y evaluación de Geoapify](DOCS/BE-03-geocodificacion-eventos.md) para configurar la búsqueda, confirmar ubicaciones y ejecutar las pruebas de cobertura.

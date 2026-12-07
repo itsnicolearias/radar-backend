@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { latitudeSchema, longitudeSchema, radiusSchema } from "./geo.schema";
+import { eventLocationFields, eventLocationSchema } from "./event-location.schema";
+import { venueNameSchema } from "./place.schema";
 
 /**
  * @swagger
@@ -26,6 +28,31 @@ import { latitudeSchema, longitudeSchema, radiusSchema } from "./geo.schema";
  *           nullable: true
  *         longitude:
  *           type: number
+ *           nullable: true
+ *         venueName:
+ *           type: string
+ *           nullable: true
+ *         city:
+ *           type: string
+ *           nullable: true
+ *         province:
+ *           type: string
+ *           nullable: true
+ *         countryCode:
+ *           type: string
+ *           nullable: true
+ *         placeId:
+ *           type: string
+ *           nullable: true
+ *         geocodingProvider:
+ *           type: string
+ *           nullable: true
+ *         timezone:
+ *           type: string
+ *           nullable: true
+ *         locationSource:
+ *           type: string
+ *           enum: [geocoded, manual]
  *           nullable: true
  *         distance:
  *           type: number
@@ -59,9 +86,19 @@ import { latitudeSchema, longitudeSchema, radiusSchema } from "./geo.schema";
  *         - title
  *         - startDate
  *         - endDate
- *         - location
- *         - latitude
- *         - longitude
+ *       description: Supply a confirmed placeId with locationSource geocoded, or a confirmed address and pin with locationSource manual. Existing clients can submit the location, latitude and longitude tuple.
+ *       oneOf:
+ *         - required: [locationSource, locationConfirmed, placeId]
+ *           properties:
+ *             locationSource:
+ *               enum: [geocoded]
+ *         - required: [locationSource, locationConfirmed, location, latitude, longitude, city, province, countryCode, timezone]
+ *           properties:
+ *             locationSource:
+ *               enum: [manual]
+ *         - required: [location, latitude, longitude]
+ *           not:
+ *             required: [locationSource]
  *       properties:
  *         title:
  *           type: string
@@ -73,6 +110,32 @@ import { latitudeSchema, longitudeSchema, radiusSchema } from "./geo.schema";
  *           type: number
  *         longitude:
  *           type: number
+ *         venueName:
+ *           type: string
+ *           nullable: true
+ *         city:
+ *           type: string
+ *         province:
+ *           type: string
+ *         countryCode:
+ *           type: string
+ *         placeId:
+ *           type: string
+ *         timezone:
+ *           type: string
+ *         locationSource:
+ *           type: string
+ *           enum: [geocoded, manual]
+ *         locationConfirmed:
+ *           type: boolean
+ *           enum: [true]
+ *         confirmedCoordinates:
+ *           type: object
+ *           description: Required for Geoapify selections. Supply the displayed coordinates.
+ *           required: [latitude, longitude]
+ *           properties:
+ *             latitude: { type: number }
+ *             longitude: { type: number }
  *         startDate:
  *           type: string
  *           format: date-time
@@ -91,9 +154,7 @@ import { latitudeSchema, longitudeSchema, radiusSchema } from "./geo.schema";
 const eventFields = z.object({
   title: z.string().min(1).max(100),
   description: z.string().optional(),
-  location: z.string().trim().min(1).max(150),
-  latitude: z.number().min(-90).max(90),
-  longitude: z.number().min(-180).max(180),
+  venueName: venueNameSchema.optional(),
   startDate: z.string().datetime({ offset: true }).transform((value) => new Date(value)),
   endDate: z.string().datetime({ offset: true }).transform((value) => new Date(value)),
   isPublic: z.boolean().optional(),
@@ -102,8 +163,38 @@ const eventFields = z.object({
   category: z.string().max(255).optional(),
 });
 
-export const createEventSchema = eventFields;
-export const updateEventSchema = eventFields.partial();
+const locationKeys = Object.keys(eventLocationFields.shape) as Array<keyof typeof eventLocationFields.shape>;
+
+export const createEventSchema = z.intersection(eventFields, eventLocationFields).transform((body, ctx) => {
+  const { locationFields, fields } = separateLocation(body);
+  const parsed = eventLocationSchema.safeParse(locationFields);
+  if (!parsed.success) {
+    ctx.addIssue({ code: "custom", path: ["location"], message: "Provide a complete location using one supported origin" });
+    return z.NEVER;
+  }
+  return { ...fields, locationChange: parsed.data };
+});
+
+export const updateEventSchema = z.intersection(eventFields.partial(), eventLocationFields).transform((body, ctx) => {
+  const { locationFields, fields } = separateLocation(body);
+  if (Object.keys(locationFields).length === 0) return { ...fields, locationChange: undefined };
+  const parsed = eventLocationSchema.safeParse(locationFields);
+  if (!parsed.success) {
+    ctx.addIssue({ code: "custom", path: ["location"], message: "Provide a complete location using one supported origin" });
+    return z.NEVER;
+  }
+  return { ...fields, locationChange: parsed.data };
+});
+
+function separateLocation<T extends z.output<typeof eventLocationFields>>(body: T) {
+  const fields = { ...body };
+  const locationFields: Record<string, unknown> = {};
+  for (const key of locationKeys) {
+    if (fields[key] !== undefined) locationFields[key] = fields[key];
+    delete fields[key];
+  }
+  return { fields: fields as Omit<T, keyof typeof eventLocationFields.shape>, locationFields };
+}
 
 export const eventIdSchema = z.string().uuid();
 

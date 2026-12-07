@@ -3,6 +3,10 @@ import type { Client } from "pg";
 import { DataTypes, type QueryInterface } from "sequelize";
 import request from "supertest";
 import app from "../app";
+import { config } from "../config/config";
+import { georefAddress } from "./fixtures/georef";
+import { GeoapifyProvider } from "../services/geocoding/geoapify.provider";
+import { reserveGeoapifyCredit } from "../services/geocoding/geocoding-budget";
 import { Event, Subscription, sequelize } from "../models";
 import type { EventCreationAttributes } from "../interfaces/event.interface";
 import eventService from "../services/event.service";
@@ -67,6 +71,9 @@ describe("Event API", () => {
       await import("../seeders/20251105074535-add-subscription-plans"),
       await import("../migrations/20251105181858-create-signals-table"),
       await import("../migrations/20261207121000-guard-event-writes"),
+      (await import("../migrations/20261207122000-add-event-geocoding")).default,
+      (await import("../migrations/20261207123000-validate-event-geocoding")).default,
+      (await import("../migrations/20261207124000-create-geocoding-usage")).default,
     ] as unknown as Migration[];
 
     for (const migration of migrations) {
@@ -105,11 +112,11 @@ describe("Event API", () => {
     const [free, premium] = await createPlans();
     expect(free).toMatchObject({ name: "Free", features: { canCreateEvents: true, signalLimit: 1 } });
     expect(premium).toMatchObject({ name: "Radar Plus", features: { canCreateEvents: true, filterRangeKm: 30 } });
-    const privateEvent = await createEvent({ isPublic: false, latitude: 0, longitude: 0, userId: visitor });
+    const privateEvent = await createEvent({ isPublic: false, latitude: 0, longitude: -58, userId: visitor });
     expect(privateEvent.status).toBe(201);
     expect(privateEvent.body).toMatchObject({
       isPublic: false, category: "music", location: "Buenos Aires", userId: owner,
-      latitude: 0, longitude: 0,
+      latitude: 0, longitude: -58,
     });
     const publicEvent = await createEvent({ latitude: -90, longitude: 180 }, visitor);
     expect(publicEvent.status).toBe(201);
@@ -125,6 +132,9 @@ describe("Event API", () => {
     ["latitude outside range", { latitude: 90.1 }],
     ["longitude outside range", { longitude: -180.1 }],
     ["string coordinate", { longitude: "-58" }],
+    ["zero coordinates", { latitude: 0, longitude: 0 }],
+    ["provider written directly", { geocodingProvider: "georef" }],
+    ["unknown source", { locationSource: "gps" }],
     ["missing end date", { endDate: undefined }],
     ["invalid end date", { endDate: "tomorrow" }],
     ["end before start", { endDate: daysFromNow(0) }],
@@ -132,6 +142,100 @@ describe("Event API", () => {
     ["completed event", { startDate: daysFromNow(-2), endDate: daysFromNow(-1) }],
   ])("rejects %s", async (_case, fields) => {
     expect((await createEvent(fields)).status).toBe(422);
+  });
+
+  it("persists the Geoapify identifier and requires the coordinates the organizer confirmed", async () => {
+    const place = {
+      placeId: "geoapify:abc123", geocodingProvider: "geoapify", location: "Bulevar Gálvez 1150, Santa Fe",
+      city: "Santa Fe", province: "Santa Fe", countryCode: "AR", timezone: "America/Argentina/Buenos_Aires",
+      latitude: -31.6381, longitude: -60.6902, precision: "approximate" as const,
+    };
+    const resolve = jest.spyOn(GeoapifyProvider.prototype, "resolve").mockResolvedValue(place);
+    const body = {
+      title: "Festival", startDate: daysFromNow(1), endDate: daysFromNow(4), venueName: "Estación Belgrano",
+      locationSource: "geocoded", locationConfirmed: true, placeId: place.placeId,
+    };
+    const submit = (fields: Record<string, unknown> = {}) =>
+      request(app).post(events).set("Authorization", auth(owner)).send({ ...body, ...fields });
+    expect((await submit()).status).toBe(422);
+    expect(resolve).not.toHaveBeenCalled();
+    expect((await submit({ confirmedCoordinates: { latitude: -31.6, longitude: -60.7 } })).status).toBe(409);
+    const response = await submit({
+      confirmedCoordinates: { latitude: place.latitude, longitude: place.longitude },
+    });
+    expect(response.status).toBe(201);
+    expect(response.body).toMatchObject({
+      locationSource: "geocoded", location: place.location, placeId: place.placeId, geocodingProvider: "geoapify",
+      latitude: place.latitude, longitude: place.longitude, venueName: "Estación Belgrano",
+    });
+  });
+
+  it("atomically limits Geoapify credits and resets the counter at the UTC day boundary", async () => {
+    await sequelize.query("TRUNCATE geocoding_usage");
+    jest.replaceProperty(config, "geocodingDailyLimit", 2);
+    jest.replaceProperty(config, "geocodingRequestsPerSecond", 4);
+    const results = await Promise.allSettled(Array.from({ length: 6 }, () => reserveGeoapifyCredit()));
+    expect(results.filter(({ status }) => status === "fulfilled")).toHaveLength(2);
+    expect(results.every((result) =>
+      result.status === "fulfilled" || result.reason.output.statusCode === 429)).toBe(true);
+    await sequelize.query("UPDATE geocoding_usage SET usage_day = usage_day - 1, usage_second = 0");
+    await expect(reserveGeoapifyCredit()).resolves.toBeUndefined();
+
+    jest.replaceProperty(config, "geocodingDailyLimit", 2000);
+    jest.replaceProperty(config, "geocodingRequestsPerSecond", 1);
+    await sequelize.query("UPDATE geocoding_usage SET usage_second = usage_second + 60");
+    await expect(reserveGeoapifyCredit()).rejects.toMatchObject({ output: { statusCode: 429 } });
+  });
+
+  it("stores a server-resolved place and lets the owner replace it with a manual pin during a provider outage", async () => {
+    jest.replaceProperty(config, "georefEnabled", true)
+    jest.replaceProperty(config, "geocodingProvider", "georef");
+    const fetch = jest.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ direcciones: [georefAddress()] }),
+    );
+    const selection = await request(app).get("/api/places/search").set("Authorization", auth(owner))
+      .query({ address: "Urquiza 400", city: "Rosario", province: "Santa Fe" });
+    const { placeId } = selection.body.results[0];
+    const fields = { title: "Festival", startDate: daysFromNow(1), endDate: daysFromNow(4) };
+    const submit = (locationFields: Record<string, unknown>) =>
+      request(app).post(events).set("Authorization", auth(owner)).send({ ...fields, ...locationFields });
+
+    const selected = { placeId, locationSource: "geocoded", locationConfirmed: true };
+    expect((await submit({ ...selected, locationConfirmed: false })).status).toBe(422);
+    expect((await submit({ ...selected, latitude: 23 })).status).toBe(422);
+    expect((await submit({ ...selected, placeId: placeId.replace("8208416001280", "8208416001290") })).status).toBe(404);
+    const created = await submit({ ...selected, venueName: "Festival venue" });
+    expect(created.status).toBe(201);
+    expect(created.body).toMatchObject({
+      placeId, locationSource: "geocoded", geocodingProvider: "georef", venueName: "Festival venue",
+      location: "URQUIZA 400, Rosario, Santa Fe", latitude: -32.932417, longitude: -60.688217,
+      city: "Rosario", province: "Santa Fe", countryCode: "AR", timezone: "America/Argentina/Buenos_Aires",
+    });
+
+    const path = `${events}/${created.body.eventId}`;
+    fetch.mockImplementation(async () => new Response(null, { status: 503 }));
+    expect((await submit(selected)).status).toBe(503);
+    const put = (body: Record<string, unknown>, userId = owner) =>
+      request(app).put(path).set("Authorization", auth(userId)).send(body);
+    fetch.mockClear();
+    expect((await put(selected, visitor)).status).toBe(403);
+    expect((await put({ title: "Updated festival" })).body).toMatchObject({ placeId });
+    expect((await put({ location: "Otro lugar" })).status).toBe(422);
+    const manual = {
+      locationSource: "manual", locationConfirmed: true, location: "Nansen 255, Rosario, Santa Fe",
+      city: "Rosario", province: "Santa Fe", countryCode: "AR", timezone: "America/Argentina/Buenos_Aires",
+      latitude: -32.9, longitude: -60.7,
+    };
+    expect((await put({ ...manual, timezone: "Unknown/Zone" })).status).toBe(422);
+    const updated = await put(manual);
+    expect(updated.status).toBe(200);
+    expect(updated.body).toMatchObject({
+      location: manual.location, latitude: manual.latitude, longitude: manual.longitude,
+      city: manual.city, province: manual.province, countryCode: manual.countryCode, timezone: manual.timezone,
+      locationSource: "manual", placeId: null, geocodingProvider: null,
+    });
+    expect(updated.body).not.toHaveProperty("locationConfirmed");
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("enforces visibility and projects safe associations in lists and details", async () => {
@@ -219,7 +323,11 @@ describe("Event API", () => {
 
     const renamed = await put({ title: "Historic title corrected" });
     expect(renamed.status).toBe(200);
-    expect(renamed.body).toMatchObject({ location: null, latitude: null, longitude: null, endDate: null });
+    expect(renamed.body).toMatchObject({
+      location: null, latitude: null, longitude: null, endDate: null,
+      locationSource: null, venueName: null, city: null, province: null,
+      countryCode: null, placeId: null, geocodingProvider: null, timezone: null,
+    });
     expect((await put({ startDate: daysFromNow(-10) })).status).toBe(422);
     expect((await put({ endDate: daysFromNow(-6) })).status).toBe(200);
 

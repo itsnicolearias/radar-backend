@@ -2,6 +2,7 @@ import { Router } from "express";
 import eventController from "../controllers/event.controller";
 import { eventIdSchema } from "../schemas/event.schema";
 import { badRequest } from "../utils/errors";
+import { geocodedEventRateLimit } from "../middlewares/place-rate-limit.middleware";
 import { authenticate } from "../middlewares/auth.middleware";
 
 const router = Router();
@@ -120,6 +121,7 @@ router.param("eventId", (_req, _res, next, eventId) => {
 router.post(
   "/",
   authenticate,
+  geocodedEventRateLimit,
   eventController.create
 );
 router.get(
@@ -171,7 +173,7 @@ router.get(
  *         application/json:
  *           schema:
  *             type: object
- *             description: Any subset of CreateEvent fields. Provided dates are validated against stored dates.
+ *             description: A subset of event fields. If changing location, supply one complete location variant from CreateEvent. Provided dates are validated against stored dates.
  *     responses:
  *       200:
  *         description: The updated event
@@ -202,6 +204,7 @@ router.get("/:eventId", authenticate, eventController.findById);
 router.put(
   "/:eventId",
   authenticate,
+  geocodedEventRateLimit,
   eventController.update
 );
 router.delete("/:eventId", authenticate, eventController.delete);

@@ -8,6 +8,7 @@ import conversationRoutes from "./conversation.routes"
 import notificationRoutes from "./notification.routes"
 import radarRoutes from "./radar.routes";
 import eventRoutes from "./event.routes";
+import placeRoutes from "./place.routes";
 import signalRoutes from "./signal.routes";
 import { getSignedUrl } from "../controllers/file-upload.controller"
 import { authenticate } from "../middlewares/auth.middleware"
@@ -23,6 +24,7 @@ router.use("/conversations", conversationRoutes);
 router.use("/notifications", notificationRoutes);
 router.use("/radar", radarRoutes);
 router.use("/events", eventRoutes);
+router.use("/places", placeRoutes);
 router.use("/signals", signalRoutes);
 router.get('/get-signed-url', authenticate, getSignedUrl)
 
