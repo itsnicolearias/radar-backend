@@ -1,40 +1,25 @@
-import { DataTypes, Model, Optional, BelongsToGetAssociationMixin, BelongsToManyGetAssociationsMixin } from "sequelize"
+import { DataTypes, Model, BelongsToGetAssociationMixin, BelongsToManyGetAssociationsMixin } from "sequelize"
 import sequelize from "../config/sequelize"
-type ModelsMap = Record<string, import('sequelize').ModelStatic<import('sequelize').Model<Record<string, unknown>, Record<string, unknown>>>>;
 import type User from "./user.model"
 
-interface EventAttributes {
-  eventId: string
-  userId: string
-  title: string
-  description?: string
-  location?: string
-  latitude?: number
-  longitude?: number
-  startDate: Date
-  endDate?: Date
-  isPublic: boolean
-  maxAttendees?: number
-  price?: number
-  category?: string
-}
+import type { EventAttributes, EventCreationAttributes } from "../interfaces/event.interface"
 
-type EventCreationAttributes = Optional<EventAttributes, "eventId">
+type ModelsMap = Record<string, import("sequelize").ModelStatic<import("sequelize").Model<Record<string, unknown>, Record<string, unknown>>>>;
 
 class Event extends Model<EventAttributes, EventCreationAttributes> implements EventAttributes {
-  public eventId!: string
-  public userId!: string
-  public title!: string
-  public description?: string
-  public location?: string
-  public latitude!: number
-  public longitude!: number
-  public startDate!: Date
-  public endDate?: Date
-  public isPublic!: boolean
-  public maxAttendees?: number
-  public price?: number
-  public category?: string
+  declare eventId: string
+  declare userId: string
+  declare title: string
+  declare description: string | null
+  declare location: string | null
+  declare latitude: string | null
+  declare longitude: string | null
+  declare startDate: Date
+  declare endDate: Date | null
+  declare isPublic: boolean
+  declare maxAttendees: number | null
+  declare price: string | null
+  declare category: string | null
 
   public readonly createdAt!: Date
   public readonly updatedAt!: Date

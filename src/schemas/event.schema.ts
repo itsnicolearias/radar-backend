@@ -7,7 +7,7 @@ import { z } from "zod";
  *     Event:
  *       type: object
  *       properties:
- *         id:
+ *         eventId:
  *           type: string
  *           format: uuid
  *         userId:
@@ -19,24 +19,30 @@ import { z } from "zod";
  *           type: string
  *         location:
  *           type: string
+ *           nullable: true
  *         latitude:
- *           type: number
+ *           type: string
+ *           nullable: true
  *         longitude:
- *           type: number
+ *           type: string
+ *           nullable: true
  *         startDate:
  *           type: string
  *           format: date-time
  *         endDate:
  *           type: string
  *           format: date-time
+ *           nullable: true
  *         isPublic:
  *           type: boolean
  *         maxAttendees:
  *           type: integer
  *         price:
- *           type: number
+ *           type: string
+ *           nullable: true
  *         category:
  *           type: string
+ *           nullable: true
  *         createdAt:
  *           type: string
  *           format: date-time
@@ -48,6 +54,10 @@ import { z } from "zod";
  *       required:
  *         - title
  *         - startDate
+ *         - endDate
+ *         - location
+ *         - latitude
+ *         - longitude
  *       properties:
  *         title:
  *           type: string
@@ -74,36 +84,31 @@ import { z } from "zod";
  *         category:
  *           type: string
  */
-export const createEventSchema = z.object({
-    title: z.string().min(1).max(100),
-    description: z.string().optional(),
-    location: z.string().optional(),
-    latitude: z.number().optional(),
-    longitude: z.number().optional(),
-    startDate: z.string().datetime(),
-    endDate: z.string().datetime().optional(),
-    isPublic: z.boolean().optional(),
-    maxAttendees: z.number().int().optional(),
-    price: z.number().optional(),
-    category: z.string().optional(),
+const eventFields = z.object({
+  title: z.string().min(1).max(100),
+  description: z.string().optional(),
+  location: z.string().trim().min(1).max(150),
+  latitude: z.number().min(-90).max(90).transform(String),
+  longitude: z.number().min(-180).max(180).transform(String),
+  startDate: z.string().datetime({ offset: true }).transform((value) => new Date(value)),
+  endDate: z.string().datetime({ offset: true }).transform((value) => new Date(value)),
+  isPublic: z.boolean().optional(),
+  maxAttendees: z.number().int().min(-2147483648).max(2147483647).optional(),
+  price: z.number().min(-99999999.99).max(99999999.99).transform(String).optional(),
+  category: z.string().max(255).optional(),
 });
 
-export const updateEventSchema = z.object({
-    title: z.string().min(1).max(100).optional(),
-    description: z.string().optional(),
-    location: z.string().optional(),
-    latitude: z.number().optional(),
-    longitude: z.number().optional(),
-    startDate: z.string().datetime().optional(),
-    endDate: z.string().datetime().optional(),
-    isPublic: z.boolean().optional(),
-    maxAttendees: z.number().int().optional(),
-    price: z.number().optional(),
-    category: z.string().optional(),
-});
+export const createEventSchema = eventFields;
+export const updateEventSchema = eventFields.partial();
 
-export const eventIdSchema = z.object({
-  params: z.object({
-    eventId: z.string().uuid(),
-  }),
+export const eventIdSchema = z.string().uuid();
+
+const positiveInteger = z.string().regex(/^\d+$/).transform(Number).pipe(
+  z.number().int().positive().max(2147483647)
+);
+
+export const eventListSchema = z.object({
+  page: positiveInteger.optional(),
+  limit: positiveInteger.optional(),
+  all: z.enum(["true", "false"]).optional(),
 });

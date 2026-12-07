@@ -1,13 +1,17 @@
 import { Router } from "express";
 import eventController from "../controllers/event.controller";
-import { validate } from "../middlewares/validation.middleware";
-import {
-  createEventSchema,
-  updateEventSchema,
-} from "../schemas/event.schema";
+import { eventIdSchema } from "../schemas/event.schema";
+import { badRequest } from "../utils/errors";
 import { authenticate } from "../middlewares/auth.middleware";
 
 const router = Router();
+
+router.param("eventId", (_req, _res, next, eventId) => {
+  if (!eventIdSchema.safeParse(eventId).success) {
+    return next(badRequest("eventId must be a UUID"));
+  }
+  return next();
+});
 
 /**
  * @swagger
@@ -30,10 +34,13 @@ const router = Router();
  *           application/json:
  *             schema:
  *               $ref: '#/components/schemas/Event'
- *       400:
- *         description: Bad request
+ *       422:
+ *         description: Invalid event data
  *   get:
- *      summary: Get all api/events
+ *      summary: List visible events
+ *      security:
+ *        - {}
+ *        - bearerAuth: []
  *      tags: [Events]
  *      parameters:
  *          - in: query
@@ -72,16 +79,21 @@ const router = Router();
 router.post(
   "/",
   authenticate,
-  validate(createEventSchema),
   eventController.create
 );
-router.get("/", eventController.findAll);
+router.get(
+  "/",
+  (req, res, next) => req.headers.authorization === undefined
+    ? next()
+    : authenticate(req, res, next),
+  eventController.findAll
+);
 
 /**
  * @swagger
  * /api/events/{eventId}:
  *   get:
- *     summary: Get an event by id
+ *     summary: Get a visible event by ID
  *     tags: [Events]
  *     parameters:
  *       - in: path
@@ -100,8 +112,36 @@ router.get("/", eventController.findAll);
  *               $ref: '#/components/schemas/Event'
  *       404:
  *         description: The event was not found
+ *   put:
+ *     summary: Partially update an owned event
+ *     tags: [Events]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: eventId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             description: Any subset of CreateEvent fields. Provided dates are validated against stored dates.
+ *     responses:
+ *       200:
+ *         description: The updated event
+ *       403:
+ *         description: The requester does not own this public event
+ *       404:
+ *         description: Event not found
+ *       422:
+ *         description: Invalid event data
  *   delete:
- *     summary: Delete an event
+ *     summary: Delete an owned event
  *     tags: [Events]
  *     parameters:
  *       - in: path
@@ -112,12 +152,8 @@ router.get("/", eventController.findAll);
  *           format: uuid
  *         description: The event id
  *     responses:
- *       200:
- *         description: The event description by id
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/Event'
+ *       204:
+ *         description: The event was deleted
  *       404:
  *         description: The event was not found
  */
@@ -125,7 +161,6 @@ router.get("/:eventId", authenticate, eventController.findById);
 router.put(
   "/:eventId",
   authenticate,
-  validate(updateEventSchema),
   eventController.update
 );
 router.delete("/:eventId", authenticate, eventController.delete);
@@ -182,13 +217,7 @@ router.delete("/:eventId", authenticate, eventController.delete);
  *         description: The event id
  *     responses:
  *       200:
- *         description: A list of interested users
- *         content:
- *           application/json:
- *             schema:
- *               type: array
- *               items:
- *                 $ref: '#/components/schemas/User'
+ *         description: Event with its InterestedUsers association
  *       404:
  *         description: The event was not found
  */

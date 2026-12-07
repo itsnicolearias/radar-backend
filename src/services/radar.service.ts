@@ -83,7 +83,7 @@ export const getNearbyAll = async (userId: string, data: GetNearbyUsersInput) =>
   try {
     const [users, events, signals] = await Promise.all([
       getNearbyUsers(userId, data),
-      EventService.getNearbyEvents(data),
+      EventService.getNearbyEvents(data, userId),
       SignalService.getNearbySignals(data, userId),
     ]);
 
