@@ -171,7 +171,7 @@ router.get(
  *         application/json:
  *           schema:
  *             type: object
- *             description: Any subset of CreateEvent fields. Provided dates are validated against stored dates.
+ *             description: A subset of event fields. If changing location, supply one complete location variant from CreateEvent. Provided dates are validated against stored dates.
  *     responses:
  *       200:
  *         description: The updated event

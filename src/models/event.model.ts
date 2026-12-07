@@ -13,6 +13,14 @@ class Event extends Model<EventAttributes, EventCreationAttributes> implements E
   declare title: string
   declare description: string | null
   declare location: string | null
+  declare venueName: string | null
+  declare city: string | null
+  declare province: string | null
+  declare countryCode: string | null
+  declare placeId: string | null
+  declare geocodingProvider: string | null
+  declare timezone: string | null
+  declare locationSource: EventAttributes["locationSource"]
   declare latitude: number | null
   declare longitude: number | null
   declare startDate: Date
@@ -66,6 +74,14 @@ Event.init(
     location: {
       type: DataTypes.STRING(150),
     },
+    venueName: { type: DataTypes.STRING(150) },
+    city: { type: DataTypes.STRING(100) },
+    province: { type: DataTypes.STRING(100) },
+    countryCode: { type: DataTypes.STRING(2) },
+    placeId: { type: DataTypes.STRING(512) },
+    geocodingProvider: { type: DataTypes.STRING(50) },
+    timezone: { type: DataTypes.STRING(100) },
+    locationSource: { type: DataTypes.STRING(12) },
     latitude: {
       type: DataTypes.DECIMAL(10, 7),
       get() {

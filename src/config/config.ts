@@ -6,6 +6,11 @@ if (process.env.NODE_ENV === "test") {
   dotenv.config();
 }
 
+function positiveEnvInteger(value: string | undefined, fallback: number, max: number) {
+  const number = Number(value);
+  return Number.isInteger(number) && number > 0 && number <= max ? number : fallback;
+}
+
 export const config = {
   env: process.env.NODE_ENV || "development",
   isProd: process.env.NODE_ENV === "production",
@@ -34,6 +39,11 @@ export const config = {
   cloudinaryCloudName: process.env.CLOUDINARY_CLOUD_NAME || "",
   cloudinaryApiKey: process.env.CLOUDINARY_API_KEY || "",
   cloudinaryApiSecret: process.env.CLOUDINARY_API_SECRET || "",
+
+  // Geocoding
+  georefEnabled: process.env.GEOREF_ENABLED === "true",
+  georefTimeoutMs: positiveEnvInteger(process.env.GEOREF_TIMEOUT_MS, 3000, 10000),
+  georefRequestsPerMinute: positiveEnvInteger(process.env.GEOREF_REQUESTS_PER_MINUTE, 60, 600),
 
   // Redis
   redisUrl: process.env.REDIS_URL || "",

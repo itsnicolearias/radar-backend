@@ -4,14 +4,25 @@ import type { createEventSchema, updateEventSchema } from "../schemas/event.sche
 export type CreateEventInput = z.output<typeof createEventSchema>;
 export type UpdateEventInput = z.output<typeof updateEventSchema>;
 
-export interface EventAttributes {
+export interface EventLocationAttributes {
+  location: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  city: string | null;
+  province: string | null;
+  countryCode: string | null;
+  placeId: string | null;
+  geocodingProvider: string | null;
+  timezone: string | null;
+  locationSource: "geocoded" | "manual" | null;
+}
+
+export interface EventAttributes extends EventLocationAttributes {
   eventId: string;
   userId: string;
   title: string;
   description: string | null;
-  location: string | null;
-  latitude: number | null;
-  longitude: number | null;
+  venueName: string | null;
   startDate: Date;
   endDate: Date | null;
   isPublic: boolean;
@@ -20,7 +31,6 @@ export interface EventAttributes {
   category: string | null;
 }
 
-export type EventCreationAttributes = CreateEventInput & {
-  eventId?: string;
-  userId: string;
-};
+export type EventCreationAttributes =
+  Pick<EventAttributes, "userId" | "title" | "startDate" | "endDate"> &
+  Partial<Omit<EventAttributes, "userId" | "title" | "startDate" | "endDate">>;

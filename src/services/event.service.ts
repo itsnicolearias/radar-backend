@@ -3,6 +3,7 @@ import { conflict, forbidden, notFound, validationError } from "../utils/errors"
 import type { CreateEventInput, EventAttributes, UpdateEventInput } from "../interfaces/event.interface";
 import type { EventListQuery } from "../schemas/event.schema";
 import type { GeoQueryInput } from "../schemas/geo.schema";
+import { prepareEventLocation } from "./event-location.service";
 import { assertSearchRadius } from "./subscription-radius.service";
 import { Event, EventInterest, User, sequelize } from "../models";
 
@@ -27,6 +28,11 @@ function assertVisible(event: Event | null, userId: string): asserts event is Ev
   if (!event || (!event.isPublic && event.userId !== userId)) {
     throw notFound("Event not found");
   }
+}
+
+function assertOwned(event: Event | null, userId: string): asserts event is Event {
+  assertVisible(event, userId);
+  if (event.userId !== userId) throw forbidden("You are not authorized to update this event");
 }
 
 const RADAR_EVENT_LOOKAHEAD_MS = 24 * 60 * 60 * 1000;
@@ -78,7 +84,9 @@ class EventService {
       throw validationError("endDate must be in the future");
     }
 
-    return Event.create({ ...eventData, userId, isPublic: eventData.isPublic ?? true });
+    const { locationChange, ...fields } = eventData;
+    const location = await prepareEventLocation(locationChange);
+    return Event.create({ ...fields, ...location, userId, isPublic: fields.isPublic ?? true });
   }
 
   async findAll({ page = 1, limit = 10, all, category, geo }: EventListQuery, userId?: string) {
@@ -126,12 +134,16 @@ class EventService {
   }
 
   async update(eventId: string, eventData: UpdateEventInput, userId: string) {
+    const { locationChange, ...fields } = eventData;
+    // Authorize before contacting Georef and avoid holding the row lock during the request.
+    if (locationChange?.locationSource === "geocoded") {
+      assertOwned(await Event.findByPk(eventId), userId);
+    }
+    const location = locationChange && await prepareEventLocation(locationChange);
+
     return sequelize.transaction(async (transaction) => {
       const event = await Event.findByPk(eventId, { transaction, lock: transaction.LOCK.UPDATE });
-      assertVisible(event, userId);
-      if (event.userId !== userId) {
-        throw forbidden("You are not authorized to update this event");
-      }
+      assertOwned(event, userId);
 
       if (eventData.startDate !== undefined || eventData.endDate !== undefined) {
         const startDate = eventData.startDate ?? event.startDate;
@@ -141,7 +153,14 @@ class EventService {
         }
       }
 
-      await event.update(eventData, { transaction });
+      if (location?.locationSource === null && event.locationSource !== null) {
+        if (location.location !== event.location || location.latitude !== event.latitude || location.longitude !== event.longitude) {
+          throw validationError("Confirm the new event location with an explicit locationSource");
+        }
+        await event.update(fields, { transaction });
+      } else {
+        await event.update({ ...fields, ...location }, { transaction });
+      }
       return this.findById(eventId, userId, transaction);
     });
   }
