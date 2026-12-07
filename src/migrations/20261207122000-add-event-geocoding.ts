@@ -1,20 +1,44 @@
-import type { QueryInterface } from "sequelize"
+import { DataTypes, QueryTypes, type QueryInterface, type Transaction } from "sequelize"
+
+const table = "events"
+const locationSourceConstraint = "events_location_source_check"
+const columns = {
+  venue_name: DataTypes.STRING(150),
+  city: DataTypes.STRING(100),
+  province: DataTypes.STRING(100),
+  country_code: DataTypes.STRING(2),
+  place_id: DataTypes.STRING(512),
+  geocoding_provider: DataTypes.STRING(50),
+  timezone: DataTypes.STRING(100),
+  location_source: DataTypes.STRING(12),
+}
+
+async function resolveEventsTable({ sequelize }: QueryInterface, transaction: Transaction) {
+  // Sequelize defaults unqualified column operations to public. Preserve PostgreSQL's search_path.
+  const [relation] = await sequelize.query<{ schema: string }>(
+    `SELECT namespace.nspname AS schema
+     FROM pg_catalog.pg_class AS relation
+     JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+     WHERE relation.oid = CAST($table AS regclass)`,
+    { bind: { table }, transaction, type: QueryTypes.SELECT }
+  )
+  return { tableName: table, schema: relation.schema }
+}
 
 module.exports = {
-  async up({ sequelize }: QueryInterface) {
+  async up(queryInterface: QueryInterface) {
+    const { sequelize } = queryInterface
     await sequelize.transaction(async (transaction) => {
+      const eventsTable = await resolveEventsTable(queryInterface, transaction)
+      for (const [name, type] of Object.entries(columns)) {
+        await queryInterface.addColumn(eventsTable, name, { type, allowNull: true }, { transaction })
+      }
+
+      // Sequelize 6 has no NOT VALID option. PostgreSQL enforces the CHECK on writes
+      // immediately, and the next migration validates historical rows with a weaker lock.
       await sequelize.query(
         `
-        ALTER TABLE events
-          ADD COLUMN venue_name varchar(150),
-          ADD COLUMN city varchar(100),
-          ADD COLUMN province varchar(100),
-          ADD COLUMN country_code varchar(2),
-          ADD COLUMN place_id varchar(512),
-          ADD COLUMN geocoding_provider varchar(50),
-          ADD COLUMN timezone varchar(100),
-          ADD COLUMN location_source varchar(12),
-          ADD CONSTRAINT events_location_source_check CHECK (
+        ALTER TABLE ${table} ADD CONSTRAINT ${locationSourceConstraint} CHECK (
             CASE
               WHEN location_source IS NULL THEN
                 place_id IS NULL AND geocoding_provider IS NULL AND
@@ -43,18 +67,13 @@ module.exports = {
     })
   },
 
-  async down({ sequelize }: QueryInterface) {
-    await sequelize.query(`
-      ALTER TABLE events
-        DROP CONSTRAINT events_location_source_check,
-        DROP COLUMN location_source,
-        DROP COLUMN timezone,
-        DROP COLUMN geocoding_provider,
-        DROP COLUMN place_id,
-        DROP COLUMN country_code,
-        DROP COLUMN province,
-        DROP COLUMN city,
-        DROP COLUMN venue_name;
-    `)
+  async down(queryInterface: QueryInterface) {
+    await queryInterface.sequelize.transaction(async (transaction) => {
+      const eventsTable = await resolveEventsTable(queryInterface, transaction)
+      await queryInterface.removeConstraint(eventsTable, locationSourceConstraint, { transaction })
+      for (const name of Object.keys(columns).reverse()) {
+        await queryInterface.removeColumn(eventsTable, name, { transaction })
+      }
+    })
   },
 }
