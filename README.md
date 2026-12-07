@@ -285,4 +285,4 @@ ISC
 
 ## Ubicación de eventos
 
-Consultar el [contrato del selector y evaluación de Georef](DOCS/BE-03-geocodificacion-eventos.md) para configurar la búsqueda, confirmar ubicaciones y ejecutar las pruebas de cobertura.
+Consultar el [contrato del selector y evaluación de Geoapify](DOCS/BE-03-geocodificacion-eventos.md) para configurar la búsqueda, confirmar ubicaciones y ejecutar las pruebas de cobertura.

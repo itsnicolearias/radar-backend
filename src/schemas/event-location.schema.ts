@@ -12,6 +12,7 @@ export const eventLocationFields = z
     timezone: timezoneSchema,
     locationSource: z.enum(["geocoded", "manual"]),
     locationConfirmed: z.literal(true),
+    confirmedCoordinates: eventCoordinates,
     placeId: placeIdSchema,
     geocodingProvider: z.never(),
   })
@@ -30,6 +31,7 @@ const geocoded = z.strictObject({
   locationSource: z.literal("geocoded"),
   locationConfirmed: z.literal(true),
   placeId: placeIdSchema,
+  confirmedCoordinates: eventCoordinates.optional(),
 })
 
 export const eventLocationSchema = z

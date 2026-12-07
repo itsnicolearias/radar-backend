@@ -41,6 +41,12 @@ export const config = {
   cloudinaryApiSecret: process.env.CLOUDINARY_API_SECRET || "",
 
   // Geocoding
+  geocodingProvider: process.env.GEOCODING_PROVIDER || "geoapify",
+  geoapifyApiKey: process.env.GEOAPIFY_API_KEY?.trim() || "",
+  geoapifyBaseUrl: process.env.GEOAPIFY_BASE_URL || "https://api.geoapify.com/v1",
+  geocodingDailyLimit: positiveEnvInteger(process.env.GEOCODING_DAILY_LIMIT, 2000, 3000),
+  geocodingRequestsPerSecond: positiveEnvInteger(process.env.GEOCODING_REQUESTS_PER_SECOND, 4, 5),
+  geocodingTimeoutMs: positiveEnvInteger(process.env.GEOCODING_TIMEOUT_MS, 5000, 10000),
   georefEnabled: process.env.GEOREF_ENABLED === "true",
   georefTimeoutMs: positiveEnvInteger(process.env.GEOREF_TIMEOUT_MS, 3000, 10000),
   georefRequestsPerMinute: positiveEnvInteger(process.env.GEOREF_REQUESTS_PER_MINUTE, 60, 600),

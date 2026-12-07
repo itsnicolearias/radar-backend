@@ -129,6 +129,13 @@ import { venueNameSchema } from "./place.schema";
  *         locationConfirmed:
  *           type: boolean
  *           enum: [true]
+ *         confirmedCoordinates:
+ *           type: object
+ *           description: Required for Geoapify selections. Supply the displayed coordinates.
+ *           required: [latitude, longitude]
+ *           properties:
+ *             latitude: { type: number }
+ *             longitude: { type: number }
  *         startDate:
  *           type: string
  *           format: date-time

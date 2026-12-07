@@ -5,6 +5,8 @@ import request from "supertest";
 import app from "../app";
 import { config } from "../config/config";
 import { georefAddress } from "./fixtures/georef";
+import { GeoapifyProvider } from "../services/geocoding/geoapify.provider";
+import { reserveGeoapifyCredit } from "../services/geocoding/geocoding-budget";
 import { Event, Subscription, sequelize } from "../models";
 import type { EventCreationAttributes } from "../interfaces/event.interface";
 import eventService from "../services/event.service";
@@ -71,6 +73,7 @@ describe("Event API", () => {
       await import("../migrations/20261207121000-guard-event-writes"),
       await import("../migrations/20261207122000-add-event-geocoding"),
       await import("../migrations/20261207123000-validate-event-geocoding"),
+      await import("../migrations/20261207124000-create-geocoding-usage"),
     ] as unknown as Migration[];
 
     for (const migration of migrations) {
@@ -141,8 +144,52 @@ describe("Event API", () => {
     expect((await createEvent(fields)).status).toBe(422);
   });
 
+  it("persists the Geoapify identifier and requires the coordinates the organizer confirmed", async () => {
+    const place = {
+      placeId: "geoapify:abc123", geocodingProvider: "geoapify", location: "Bulevar Gálvez 1150, Santa Fe",
+      city: "Santa Fe", province: "Santa Fe", countryCode: "AR", timezone: "America/Argentina/Buenos_Aires",
+      latitude: -31.6381, longitude: -60.6902, precision: "approximate" as const,
+    };
+    const resolve = jest.spyOn(GeoapifyProvider.prototype, "resolve").mockResolvedValue(place);
+    const body = {
+      title: "Festival", startDate: daysFromNow(1), endDate: daysFromNow(4), venueName: "Estación Belgrano",
+      locationSource: "geocoded", locationConfirmed: true, placeId: place.placeId,
+    };
+    const submit = (fields: Record<string, unknown> = {}) =>
+      request(app).post(events).set("Authorization", auth(owner)).send({ ...body, ...fields });
+    expect((await submit()).status).toBe(422);
+    expect(resolve).not.toHaveBeenCalled();
+    expect((await submit({ confirmedCoordinates: { latitude: -31.6, longitude: -60.7 } })).status).toBe(409);
+    const response = await submit({
+      confirmedCoordinates: { latitude: place.latitude, longitude: place.longitude },
+    });
+    expect(response.status).toBe(201);
+    expect(response.body).toMatchObject({
+      locationSource: "geocoded", location: place.location, placeId: place.placeId, geocodingProvider: "geoapify",
+      latitude: place.latitude, longitude: place.longitude, venueName: "Estación Belgrano",
+    });
+  });
+
+  it("atomically limits Geoapify credits and resets the counter at the UTC day boundary", async () => {
+    await sequelize.query("TRUNCATE geocoding_usage");
+    jest.replaceProperty(config, "geocodingDailyLimit", 2);
+    jest.replaceProperty(config, "geocodingRequestsPerSecond", 4);
+    const results = await Promise.allSettled(Array.from({ length: 6 }, () => reserveGeoapifyCredit()));
+    expect(results.filter(({ status }) => status === "fulfilled")).toHaveLength(2);
+    expect(results.every((result) =>
+      result.status === "fulfilled" || result.reason.output.statusCode === 429)).toBe(true);
+    await sequelize.query("UPDATE geocoding_usage SET usage_day = usage_day - 1, usage_second = 0");
+    await expect(reserveGeoapifyCredit()).resolves.toBeUndefined();
+
+    jest.replaceProperty(config, "geocodingDailyLimit", 2000);
+    jest.replaceProperty(config, "geocodingRequestsPerSecond", 1);
+    await sequelize.query("UPDATE geocoding_usage SET usage_second = usage_second + 60");
+    await expect(reserveGeoapifyCredit()).rejects.toMatchObject({ output: { statusCode: 429 } });
+  });
+
   it("stores a server-resolved place and lets the owner replace it with a manual pin during a provider outage", async () => {
-    jest.replaceProperty(config, "georefEnabled", true);
+    jest.replaceProperty(config, "georefEnabled", true)
+    jest.replaceProperty(config, "geocodingProvider", "georef");
     const fetch = jest.spyOn(globalThis, "fetch").mockImplementation(async () =>
       Response.json({ direcciones: [georefAddress()] }),
     );

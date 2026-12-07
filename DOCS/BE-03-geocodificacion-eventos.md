@@ -1,31 +1,41 @@
 # BE-03 · Geocodificación de eventos
 
+Geoapify es el proveedor principal. Georef queda disponible como alternativa para direcciones argentinas y viene deshabilitado. El guardado manual funciona de forma independiente de ambos proveedores.
+
 ## Contrato para el selector
 
-Las dos rutas de lugares requieren `Authorization: Bearer <token>`. Usar el backend de Radar como único punto de acceso a Georef.
+Todas las rutas de lugares requieren `Authorization: Bearer <token>`. El frontend usa el backend de Radar y nunca recibe la clave de Geoapify.
 
-### Buscar direcciones
+| Ruta | Parámetros | Respuesta |
+| --- | --- | --- |
+| `GET /api/places/search` | `address`, `city`, `province`; opcionales `countryCode` y `kind` | Estado y candidatos normalizados. |
+| `GET /api/places/autocomplete` | Los mismos de búsqueda, con al menos 3 caracteres en `address` | Estado y candidatos normalizados. |
+| `GET /api/places/resolve` | `placeId` | Un candidato normalizado. El identificador es opaco e incluye su proveedor. |
+| `GET /api/places/reverse` | `latitude`, `longitude` del pin que marcó el usuario | Coordenadas originales y `suggestion`, que puede ser `null`. |
 
-`GET /api/places/search?address=Urquiza%20400&city=Rosario&province=Santa%20Fe`
+En `address` se admite una calle con altura o el nombre de un establecimiento (1–150 caracteres). `city` y `province` son obligatorios (1–100 caracteres). Radar añade esos campos a la consulta y ordena los candidatos por país, localidad y provincia. `countryCode` usa el formato ISO 3166-1 alfa-2 y aplica una preferencia geográfica. Por defecto se prioriza `AR`. Se admiten resultados internacionales. `kind=venue` solicita establecimientos y puntos de interés. `kind=address` limita la lista a direcciones. Omitirlo permite ambos tipos.
 
-Los tres parámetros son obligatorios. Enviar calle y altura en `address` (1–150 caracteres), localidad en `city` y provincia en `province` (1–100 caracteres cada uno). Codificar los valores como parámetros de URL. Se recortan los espacios en los extremos. Esperar a que el usuario termine de escribir o inicie la búsqueda, y descartar respuestas anteriores si cambió la consulta.
+Ejemplo de autocompletado con consulta simulada:
 
-Ejemplo basado en una respuesta simulada:
+```text
+GET /api/places/autocomplete?address=Estaci%C3%B3n%20Belgrano&city=Santa%20Fe&province=Santa%20Fe&countryCode=AR&kind=venue
+```
 
 ```json
 {
   "status": "confirmation_required",
   "results": [
     {
-      "placeId": "georef:v1:82:82084160:8208416001280:400:VVJRVUlaQQ",
-      "geocodingProvider": "georef",
-      "location": "URQUIZA 400, Rosario, Santa Fe",
-      "city": "Rosario",
+      "placeId": "geoapify:51b5f5419",
+      "geocodingProvider": "geoapify",
+      "location": "Estación Belgrano, Bulevar Gálvez, Santa Fe, Argentina",
+      "venueName": "Estación Belgrano",
+      "city": "Santa Fe",
       "province": "Santa Fe",
       "countryCode": "AR",
       "timezone": "America/Argentina/Buenos_Aires",
-      "latitude": -32.932417,
-      "longitude": -60.688217,
+      "latitude": -31.6381,
+      "longitude": -60.6902,
       "precision": "approximate"
     }
   ]
@@ -34,85 +44,98 @@ Ejemplo basado en una respuesta simulada:
 
 | Estado HTTP 200 | Comportamiento del selector |
 | --- | --- |
-| `confirmation_required` | Mostrar la dirección y el pin como aproximados. Pedir al usuario que confirme o ajuste el pin. |
-| `ambiguous` | Mostrar las opciones con su ciudad y provincia. Dejar que el usuario elija y confirme, o ajuste el pin. |
-| `manual_required` | Mostrar la dirección ingresada y permitir completar los datos y ubicar el pin manualmente. `results` es `[]`. |
+| `confirmation_required` | Mostrar el candidato y el pin aproximado. Pedir confirmación o permitir ajustar el pin. |
+| `ambiguous` | Mostrar opciones con ciudad y provincia y dejar que el usuario elija y confirme. |
+| `manual_required` | Mantener la dirección ingresada y permitir ubicar y confirmar el pin manualmente. `results` es `[]`. |
 
-Todas las coordenadas devueltas hoy llevan `precision: "approximate"`. Mantener disponible la opción manual desde cualquier resultado. El nombre del establecimiento se introduce en un campo separado, `venueName`.
+Para acotar el consumo mientras se escribe, esperar unos 450 ms tras la última edición antes de solicitar sugerencias. Cancelar o descartar respuestas obsoletas y omitir consultas idénticas. Limitar la búsqueda explícita a cuando el usuario la pide. Resolver una selección cuando sea necesario actualizarla, por ejemplo tras un 409, y confirmar las coordenadas que se muestran.
 
-### Resolver una selección
+La geocodificación inversa se ejecuta al terminar de mover el pin o al pedir una dirección. `suggestion` tiene la forma de un candidato, incluida la coordenada aproximada de la dirección encontrada. El pin confirmado debe usar `latitude` y `longitude` de la raíz de la respuesta, que conservan el punto elegido, aunque la sugerencia muestre otro punto. Si el proveedor falla o no sugiere una dirección, el usuario puede completar los campos a mano. El GPS o la ubicación de perfil del creador no se utilizan para ubicar el evento.
 
-`GET /api/places/resolve?placeId=<id-codificado>` devuelve un objeto con la misma forma que un elemento de `results`. Sirve para verificar o refrescar una selección. Interpretar el identificador como una cadena opaca y conservarlo tal como se recibió. Incluye los códigos de Georef y la altura de la dirección. El backend verifica que la referencia siga devolviendo las mismas entidades y no guarda la lista de búsqueda en memoria. Un cambio en el catálogo puede requerir una nueva selección.
+### Guardar una ubicación confirmada
 
-### Guardar el evento
+En `POST /api/events` agregar una variante de ubicación a los demás campos del evento. En `PUT /api/events/:eventId` enviar la variante completa si cambia la ubicación. Para editar solo otros campos, omitir la ubicación. `venueName` es opcional, admite hasta 150 caracteres y se puede editar o limpiar con `null`. Si un candidato lo trae, el frontend puede usarlo para completar ese campo.
 
-En `POST /api/events` enviar los campos del evento junto con una de las variantes de ubicación. En `PUT /api/events/:eventId` se usa la misma variante completa cuando cambia la ubicación. Para editar solo el título, horario, visibilidad u otros campos, omitir la ubicación. `venueName` es opcional, admite hasta 150 caracteres y se puede editar o limpiar con `null` de forma independiente.
-
-**Cuando el usuario confirma un resultado aproximado de Georef**, agregar:
+**Confirmación de un candidato de Geoapify**
 
 ```json
 {
-  "venueName": "Nombre del establecimiento",
+  "venueName": "Estación Belgrano",
   "locationSource": "geocoded",
   "locationConfirmed": true,
-  "placeId": "georef:v1:82:82084160:8208416001280:400:VVJRVUlaQQ"
+  "placeId": "geoapify:51b5f5419",
+  "confirmedCoordinates": { "latitude": -31.6381, "longitude": -60.6902 }
 }
 ```
 
-El backend vuelve a resolver la referencia y persiste la dirección normalizada, coordenadas y metadatos del proveedor. El payload geocodificado solo admite los campos de ubicación del ejemplo.
+Enviar las coordenadas del candidato que vio el usuario. El backend resuelve el identificador, valida que las coordenadas coincidan a la precisión almacenada y guarda su proveedor, su referencia y los campos geográficos normalizados. Un cambio en el punto resuelto devuelve HTTP 409 para pedir otra confirmación. Las referencias anteriores de Georef siguen admitiendo el mismo payload sin `confirmedCoordinates` si se habilita Georef.
 
-**Cuando el usuario ubica o ajusta el pin**, agregar:
+**Confirmación de un pin manual o ajustado**
 
 ```json
 {
-  "venueName": "Portal Rosario Shopping",
+  "venueName": "Estación Belgrano",
   "locationSource": "manual",
   "locationConfirmed": true,
-  "location": "Nansen 255, Rosario, Santa Fe",
-  "city": "Rosario",
+  "location": "Bulevar Gálvez 1150, Santa Fe",
+  "city": "Santa Fe",
   "province": "Santa Fe",
   "countryCode": "AR",
   "timezone": "America/Argentina/Buenos_Aires",
-  "latitude": -32.9,
-  "longitude": -60.7
+  "latitude": -31.63769,
+  "longitude": -60.69011
 }
 ```
 
-Las coordenadas del ejemplo manual son ilustrativas. Enviar las coordenadas del pin que el usuario confirmó. Las coordenadas deben ser números en los intervalos de latitud `[-90, 90]` y longitud `[-180, 180]`. Se rechaza el par `0,0`. `countryCode` tiene el formato de dos letras mayúsculas y `timezone` debe ser una zona IANA reconocida. Para Santa Fe usar `America/Argentina/Buenos_Aires`. Completar `location` con la dirección que se va a mostrar. El backend limpia `placeId` y `geocodingProvider` al guardar una ubicación manual.
+Las coordenadas de ambos ejemplos son simuladas. En producción se envían los valores del candidato o del pin que confirmó el usuario. Se aceptan latitudes de −90 a 90 y longitudes de −180 a 180, salvo el par `0,0`. `timezone` debe ser una zona IANA reconocida. Una sugerencia inversa puede completar el texto y los datos administrativos, pero el evento conserva origen `manual` y se limpian `placeId` y `geocodingProvider`.
 
-Las respuestas de eventos incluyen `venueName`, `city`, `province`, `countryCode`, `placeId`, `geocodingProvider`, `timezone` y `locationSource`, además de `location`, `latitude` y `longitude`. `locationSource: null` identifica una ubicación histórica o de un cliente anterior sin confirmación explícita. Los clientes anteriores pueden seguir enviando el conjunto completo `location`, `latitude`, `longitude`; una ubicación ya confirmada requiere una variante explícita para cambiarla. `locationConfirmed` se usa únicamente en la escritura.
+Las respuestas de eventos conservan `location` como dirección formateada y exponen `latitude`, `longitude`, `venueName`, `city`, `province`, `countryCode`, `placeId`, `geocodingProvider`, `timezone` y `locationSource`. El origen `null` identifica ubicaciones históricas o de clientes antiguos. Esos clientes pueden seguir enviando el conjunto completo `location`, `latitude`, `longitude` donde ya se admitía. `locationConfirmed` y `confirmedCoordinates` se usan en la escritura.
 
 ### Errores y recuperación
 
-| HTTP | Causa | Comportamiento |
+| HTTP | Causa | Respuesta del selector |
 | --- | --- | --- |
-| 400 | Parámetros de búsqueda o referencia inválidos | Corregir la entrada. |
-| 401 | Token ausente o inválido en rutas de lugares | Recuperar la sesión. |
-| 404 | La referencia dejó de resolver, o el evento solicitado no es visible | Si se está resolviendo un lugar, buscar de nuevo o confirmar manualmente. |
-| 422 | Datos de evento o de ubicación inválidos | Mantener el formulario para corregirlo. |
-| 429 | Límite de Radar por cuenta o por proceso | Respetar `Retry-After` si está presente. Habilitar confirmación manual. |
-| 502 / 503 / 504 | Georef respondió con un error, agotó su cuota, está desactivado o excedió el tiempo de espera | Mantener el formulario y habilitar confirmación manual. |
+| 400 / 422 | Parámetros o ubicación inválidos | Mantener el formulario para corregirlo. |
+| 401 | Sesión ausente o inválida | Recuperar la sesión. |
+| 404 | Referencia que dejó de resolver | Volver a buscar o confirmar manualmente. |
+| 409 | El pin resuelto difiere del que se confirmó | Resolver de nuevo y solicitar confirmación. |
+| 429 | Cuota diaria, límite de frecuencia de Radar o límite de Geoapify | Mantener la alternativa manual. Respetar `Retry-After` si está presente. |
+| 502 / 503 / 504 | Error, proveedor desactivado, configuración incompleta o timeout | Mantener el texto y el pin y permitir confirmación manual. |
 
-## Configuración y despliegue
+### Atribución para el frontend
+
+Mostrar **Powered by [Geoapify](https://www.geoapify.com/)** y **© [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)** en el selector, junto a los resultados y las sugerencias inversas. Conservar la atribución visible donde se muestren mapas o datos derivados de Geoapify, incluidos datos que se reutilicen desde la caché o que se hayan completado a partir de una sugerencia inversa. Si otro conjunto de datos requiere créditos adicionales, aplicar las condiciones de esa fuente. En web, el enlace de Geoapify debe ser navegable y de seguimiento. [Condiciones de atribución de Geoapify](https://www.geoapify.com/terms-and-conditions/#attribution)
+
+## Configuración, consumo y despliegue
 
 | Variable | Predeterminado | Uso |
 | --- | --- | --- |
-| `GEOREF_ENABLED` | `false` | Habilitar con `true` después de validar la cobertura y acceder al endpoint desde el despliegue. |
-| `GEOREF_TIMEOUT_MS` | `3000` | Tiempo total de consulta, incluida la lectura del cuerpo. Acepta enteros entre 1 y 10000. |
-| `GEOREF_REQUESTS_PER_MINUTE` | `60` | Consultas salientes por proceso y por minuto, incluidas las escrituras geocodificadas. Acepta enteros entre 1 y 600. Ajustar teniendo en cuenta el número de réplicas y la cuota pública compartida de Georef. |
+| `GEOCODING_PROVIDER` | `geoapify` | Admite `geoapify` o `georef`. |
+| `GEOAPIFY_API_KEY` | Vacía | Clave del plan gratuito, guardada como secreto del servidor. |
+| `GEOAPIFY_BASE_URL` | `https://api.geoapify.com/v1` | Base HTTPS de geocodificación. Place Details usa la ruta hermana `v2/place-details` del mismo host. Configurar solo destinos de confianza. |
+| `GEOCODING_DAILY_LIMIT` | `2000` | Tope de créditos estimados de Radar por día UTC, configurable hasta 3000. |
+| `GEOCODING_REQUESTS_PER_SECOND` | `4` | Límite global de solicitudes salientes por segundo, configurable hasta 5. |
+| `GEOCODING_TIMEOUT_MS` | `5000` | Timeout de Geoapify, incluida la lectura del cuerpo. |
+| `GEOREF_ENABLED` | `false` | Habilita Georef. Si Geoapify es el principal, Georef puede responder búsquedas argentinas de direcciones cuando el principal falla o devuelve cero candidatos. |
+| `GEOREF_TIMEOUT_MS` | `3000` | Timeout de Georef. |
+| `GEOREF_REQUESTS_PER_MINUTE` | `60` | Límite de Georef por proceso. |
 
-Radar limita además las rutas de lugares a 30 solicitudes por cuenta y por minuto en cada proceso. Georef se llama desde el servidor mediante su API pública 2.1. No se configuraron credenciales, servicios pagos ni caché de búsquedas. Se requiere salida HTTPS a `apis.datos.gob.ar`. La búsqueda, resolución y guardado geocodificado son las únicas operaciones que dependen de Georef. La edición de los demás datos del evento, el radar y la confirmación manual siguen operativos si Georef está desactivado o falla.
+El presupuesto de PostgreSQL serializa las reservas de Geoapify entre réplicas, incluidas búsquedas, autocompletado, consultas inversas, resoluciones y guardados geocodificados. Cada solicitud saliente reserva un crédito antes del envío. Se contabilizan también los errores que el proveedor podría haber cobrado. La resolución en frío solicita solo la característica `details` (un crédito). La cuota por cuenta de Radar es de 30 solicitudes por minuto y proceso y se comparte entre las rutas de lugares y las escrituras geocodificadas. No hay reintentos automáticos. Tras un 429 de Geoapify se pausa temporalmente el envío en el proceso que recibió el error.
 
-Ejecutar `npm run build` y luego `npm run migrations:run` antes de desplegar el código. La primera migración añade columnas anulables y una restricción para las nuevas variantes. La segunda valida esa restricción con un bloqueo de menor impacto que el cambio de esquema. Se preservan las direcciones, coordenadas y metadatos de origen desconocido que ya existen.
+La caché en memoria guarda hasta 1000 entradas durante 5 minutos y comparte solicitudes idénticas que ya están en curso. La clave del proveedor queda fuera de las claves de caché, respuestas y mensajes de error. Guardar o resolver una selección encontrada en el mismo proceso puede reutilizar el candidato de la caché. Los costos usan los valores publicados para Geocoding, Autocomplete y Reverse y para Place Details con una sola característica. [Precios y créditos](https://www.geoapify.com/pricing-details/) · [Caché de direcciones y sugerencias](https://www.geoapify.com/address-autocomplete/) · [Costo de Place Details](https://apidocs.geoapify.com/docs/place-details/)
 
-## Evaluación de Georef para Santa Fe
+Ejemplo de consumo en frío para 100 eventos con cuatro sugerencias, una búsqueda, un detalle y una consulta inversa por evento: hasta **700 créditos estimados**. Una ejecución de la evaluación de 22 búsquedas usa hasta **22 créditos**. El plan gratuito ofrece 3000 créditos diarios. La configuración de 2000 deja 1000 para otras APIs o aplicaciones que compartan la cuenta. Radar no cuenta llamadas que se ejecuten fuera del backend y se deben incluir al dimensionar el margen.
 
-El 7 de diciembre de 2026 se lanzó una muestra de **22 direcciones públicas** de Rosario, Santa Fe, Rafaela y Reconquista. Incluye calles con altura, accesos a espacios públicos e instituciones y establecimientos. El listado reproducible está en [scripts/evaluate-georef.mjs](../scripts/evaluate-georef.mjs).
+En desarrollo o pruebas, ejecutar `npm run build` y aplicar las migraciones al entorno correspondiente antes de habilitar el proveedor. Las migraciones de eventos mantienen sus columnas anulables y preservan los registros existentes. La migración adicional solo crea el contador de cuota. Se necesita acceso HTTPS al host de Geoapify. Si falta la clave o el contador no está disponible, las operaciones de Geoapify devuelven 503 y el guardado manual sigue funcionando.
 
-Desde Codex Cloud, la primera pasada de 22 consultas terminó con 11 fallos de DNS y 11 tiempos de espera. Se repitió la muestra completa contra 2.1 mediante el proxy y las 22 consultas fallaron al conectar. La comprobación directa del túnel HTTPS devolvió 403. Las consultas independientes a los endpoints públicos de las versiones 1.0 y 2.1 devolvieron HTTP 521 de Cloudflare. **Queda pendiente verificar la cobertura y precisión con datos del servicio en vivo.** Los resultados simulados siguen el esquema público de direcciones del repositorio oficial. Antes de habilitar, comprobar también que el endpoint 2.1 conserva los campos y filtros que usa el adaptador. La referencia enlazada desde el portal oficial no cargó su especificación OpenAPI.
+## Validación de cobertura en Santa Fe Capital
 
-Antes de habilitar Georef, ejecutar `node scripts/evaluate-georef.mjs > georef-santa-fe.jsonl` desde una red con acceso al servicio. Para cada dirección, registrar coincidencias con coordenadas, resultados ambiguos y casos sin coincidencia o sin coordenadas. Verificar localidad, calle y altura contra la dirección publicada. Comparar cada pin con la entrada del lugar en cartografía de referencia y registrar la distancia cuando se disponga de una referencia verificable. El script muestra los resultados originales y devuelve un código distinto de cero si alguna consulta falla.
+**Validación en vivo pendiente.** El entorno de trabajo no tenía `GEOAPIFY_API_KEY`. No se hicieron llamadas reales ni se estimó precisión a partir de las pruebas simuladas. La muestra de [22 ubicaciones de Santa Fe Capital](../scripts/evaluate-geoapify.mjs) cubre clubes, calles, espacios públicos y establecimientos habituales de eventos.
 
-La API oficial normaliza calles y alturas. Sus coordenadas son aproximadas y pueden faltar según la disponibilidad de la cartografía vial. Incluso con una calle y altura correctas, el pin puede quedar sobre el eje de la calle y lejos de la entrada real de un predio. Georef no ofrece búsqueda por nombre comercial. El adaptador inicial admite direcciones con altura numérica y un identificador de calle y localidad. Para esquinas, parques, accesos múltiples y establecimientos con una dirección postal insuficiente, el flujo manual permite seleccionar la entrada real.
+Con una clave propia del plan gratuito, levantar un backend de desarrollo con Geoapify habilitado y Georef deshabilitado. Usar `RADAR_PLACES_TOKEN` como variable de entorno del evaluador y ejecutar `node scripts/evaluate-geoapify.mjs > geoapify-santa-fe.jsonl`. Configurar `RADAR_API_URL` si el backend no escucha en `http://localhost:4000`. El informe registra candidatos, ambigüedad, ausencia de respuesta y errores. Para comparar el pin con una entrada verificada, pasar como primer argumento un JSON indexado por el texto exacto de la consulta con campos `latitude`, `longitude` y `source` para cada referencia. El informe registra para cada candidato su distancia aproximada en metros a ese punto. Revisar manualmente la identidad y la entrada de cada lugar junto con esa distancia.
 
-[Documentación oficial de Georef](https://www.argentina.gob.ar/georef) · [Normalización de direcciones y precisión](https://datosgobar.github.io/georef-ar-api/addresses/) · [Recursos oficiales de Georef 2.1](https://www.argentina.gob.ar/georef/documentacion-y-recursos-georef-v21)
+Geoapify puede devolver centros de edificios, puntos sobre la calle o accesos aproximados. La cobertura de nombres, alturas y entradas depende de la cartografía disponible. Si el país usa otra división administrativa, Radar puede usar el distrito o condado reportado en `province`. Un candidato sin datos administrativos o zona horaria suficientes queda fuera de la lista. El selector presenta estos puntos como aproximados y permite ajustar el pin. Las pruebas con respuestas simuladas cubren normalización, búsqueda internacional, autocompletado, geocodificación inversa, consumo, errores y guardado del evento.
+
+### Evaluación anterior de Georef
+
+Se probaron 22 direcciones públicas de la provincia en [evaluate-georef.mjs](../scripts/evaluate-georef.mjs). Las consultas desde Cloud fallaron por DNS, timeout o bloqueo del proxy. Una consulta externa a Georef 2.1 devolvió HTTP 521. La cobertura de Georef sigue sin medición en vivo. [Documentación oficial de Georef](https://www.argentina.gob.ar/georef)

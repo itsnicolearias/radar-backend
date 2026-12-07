@@ -10,6 +10,7 @@ import { z } from "zod"
  *         placeId: { type: string }
  *         geocodingProvider: { type: string }
  *         location: { type: string }
+ *         venueName: { type: string }
  *         city: { type: string }
  *         province: { type: string }
  *         countryCode: { type: string }
@@ -37,6 +38,12 @@ export const placeSearchSchema = z.strictObject({
   address: addressSchema,
   city: localitySchema,
   province: localitySchema,
+  countryCode: z
+    .string()
+    .regex(/^[a-z]{2}$/i)
+    .transform((value) => value.toUpperCase())
+    .optional(),
+  kind: z.enum(["address", "venue"]).optional(),
 })
 
 export const eventCoordinates = z
@@ -62,3 +69,14 @@ export const timezoneSchema = z
       return false
     }
   }, "timezone must be an IANA time zone")
+
+const decimalCoordinate = z
+  .string()
+  .regex(/^-?(?:\d+(?:\.\d+)?|\.\d+)$/)
+  .transform(Number)
+export const reversePlaceSchema = z
+  .strictObject({
+    latitude: decimalCoordinate,
+    longitude: decimalCoordinate,
+  })
+  .pipe(eventCoordinates)

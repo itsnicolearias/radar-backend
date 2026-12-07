@@ -19,7 +19,10 @@ const resolve = (placeId: string) =>
   request(app).get("/api/places/resolve").set("Authorization", token()).query({ placeId })
 const json = (rows: unknown[]) => Response.json({ direcciones: rows })
 
-beforeEach(() => jest.replaceProperty(config, "georefEnabled", true))
+beforeEach(() => {
+  jest.replaceProperty(config, "georefEnabled", true)
+  jest.replaceProperty(config, "geocodingProvider", "georef")
+})
 afterEach(() => jest.restoreAllMocks())
 
 it("normalizes Georef candidates and resolves the selected reference by the same street and height", async () => {

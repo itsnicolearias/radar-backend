@@ -1,10 +1,22 @@
 import type { EventLocationAttributes } from "../interfaces/event.interface"
 import type { EventLocationWrite } from "../schemas/event-location.schema"
+import { conflict, validationError } from "../utils/errors"
 import { resolvePlace } from "./geocoding/geocoding.service"
 
 export async function prepareEventLocation(change: EventLocationWrite): Promise<EventLocationAttributes> {
   if (change.locationSource === "geocoded") {
+    if (change.placeId.startsWith("geoapify:") && !change.confirmedCoordinates) {
+      throw validationError("Confirm the coordinates returned by the place selector")
+    }
     const place = await resolvePlace(change.placeId)
+    const confirmed = change.confirmedCoordinates
+    if (
+      confirmed &&
+      (confirmed.latitude.toFixed(7) !== place.latitude.toFixed(7) ||
+        confirmed.longitude.toFixed(7) !== place.longitude.toFixed(7))
+    ) {
+      throw conflict("The place coordinates changed. Resolve the place and confirm again")
+    }
     return {
       location: place.location,
       latitude: place.latitude,
