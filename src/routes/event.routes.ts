@@ -37,44 +37,85 @@ router.param("eventId", (_req, _res, next, eventId) => {
  *       422:
  *         description: Invalid event data
  *   get:
- *      summary: List visible events
- *      security:
- *        - {}
- *        - bearerAuth: []
- *      tags: [Events]
- *      parameters:
- *          - in: query
- *            name: page
- *            schema:
- *              type: integer
- *            description: The page number to return
- *          - in: query
- *            name: limit
- *            schema:
- *              type: integer
- *            description: The number of items to return
- *          - in: query
- *            name: all
- *            schema:
- *              type: boolean
- *            description: Whether to return all items
- *      responses:
- *          200:
- *              description: A list of api/events
- *              content:
- *                  application/json:
- *                      schema:
- *                          type: object
- *                          properties:
- *                              rows:
- *                                  type: array
- *                                  items:
- *                                      $ref: '#/components/schemas/Event'
- *                              count:
- *                                  type: integer
- *                                  example: 1
- *
- *
+ *     summary: List upcoming and in-progress events
+ *     description: Public events are available to everyone. A valid token also includes the organizer's private events. Results are ordered by distance then event ID when geographic filters are supplied, and by event ID otherwise.
+ *     security:
+ *       - {}
+ *       - bearerAuth: []
+ *     tags: [Events]
+ *     parameters:
+ *       - in: query
+ *         name: latitude
+ *         description: Origin latitude. Supply latitude, longitude and radius together.
+ *         schema:
+ *           type: number
+ *           minimum: -90
+ *           maximum: 90
+ *       - in: query
+ *         name: longitude
+ *         description: Origin longitude. Supply latitude, longitude and radius together.
+ *         schema:
+ *           type: number
+ *           minimum: -180
+ *           maximum: 180
+ *       - in: query
+ *         name: radius
+ *         description: Radius in meters. The caller's subscription limits the radius, with the Free limit for anonymous callers.
+ *         schema:
+ *           type: number
+ *           minimum: 0
+ *           exclusiveMinimum: true
+ *           maximum: 50000
+ *       - in: query
+ *         name: category
+ *         description: Exact category filter.
+ *         schema:
+ *           type: string
+ *           minLength: 1
+ *           maxLength: 255
+ *       - in: query
+ *         name: page
+ *         schema:
+ *           type: integer
+ *           minimum: 1
+ *           default: 1
+ *       - in: query
+ *         name: limit
+ *         schema:
+ *           type: integer
+ *           minimum: 1
+ *           default: 10
+ *       - in: query
+ *         name: all
+ *         description: Return a filtered array without pagination when true.
+ *         schema:
+ *           type: boolean
+ *           default: false
+ *     responses:
+ *       200:
+ *         description: Filtered events and total matching count when paginated, or a filtered array for all=true.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               oneOf:
+ *                 - type: object
+ *                   required: [rows, count]
+ *                   properties:
+ *                     rows:
+ *                       type: array
+ *                       items:
+ *                         $ref: '#/components/schemas/Event'
+ *                     count:
+ *                       type: integer
+ *                 - type: array
+ *                   items:
+ *                     $ref: '#/components/schemas/Event'
+ *       400:
+ *         description: Invalid query parameters or incomplete geographic filters.
+ *       401:
+ *         description: Invalid authorization token.
+ *       403:
+ *         description: The radius exceeds the subscription plan limit.
  */
 router.post(
   "/",

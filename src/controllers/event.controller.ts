@@ -39,10 +39,11 @@ class EventController {
     try {
       const parsed = eventListSchema.safeParse(req.query);
       if (!parsed.success) {
-        throw badRequest("page and limit must be positive integers and all must be true or false");
+        throw badRequest(parsed.error.issues.map(({ path, message }) =>
+          path.length ? `${path.join(".")}: ${message}` : message
+        ).join(", "));
       }
-      const { page = 1, limit = 10, all } = parsed.data;
-      const events = await eventService.findAll(page, limit, all === "true", req.user?.userId);
+      const events = await eventService.findAll(parsed.data, req.user?.userId);
       res.json(events);
     } catch (error) {
       next(error);

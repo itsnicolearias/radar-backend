@@ -1,7 +1,9 @@
-import { Op, type FindOptions, type Transaction, UniqueConstraintError } from "sequelize";
+import { Op, type FindAttributeOptions, type FindOptions, type Transaction, UniqueConstraintError } from "sequelize";
 import { conflict, forbidden, notFound, validationError } from "../utils/errors";
 import type { CreateEventInput, EventAttributes, UpdateEventInput } from "../interfaces/event.interface";
-import type { GetNearbyUsersInput } from "../schemas/radar.schema";
+import type { EventListQuery } from "../schemas/event.schema";
+import type { GeoQueryInput } from "../schemas/geo.schema";
+import { assertSearchRadius } from "./subscription-radius.service";
 import { Event, EventInterest, User, sequelize } from "../models";
 
 const publicUserAttributes = ["userId", "displayName"];
@@ -27,25 +29,43 @@ function assertVisible(event: Event | null, userId: string): asserts event is Ev
   }
 }
 
-class EventService {
-  async getNearbyEvents({ latitude, longitude, radius }: GetNearbyUsersInput, userId: string) {
-    const origin = sequelize.cast(sequelize.fn("ST_MakePoint", longitude, latitude), "geography");
-    const position = sequelize.cast(
-      sequelize.fn("ST_MakePoint", sequelize.col("longitude"), sequelize.col("latitude")),
-      "geography"
-    );
+const RADAR_EVENT_LOOKAHEAD_MS = 24 * 60 * 60 * 1000;
 
+function eventWindow(now: Date, latestStart?: Date): FindOptions<EventAttributes>["where"] {
+  return {
+    endDate: { [Op.gt]: now },
+    ...(latestStart && { startDate: { [Op.lte]: latestStart } }),
+  };
+}
+
+function geographicEventQuery({ latitude, longitude, radius }: GeoQueryInput) {
+  const origin = sequelize.cast(sequelize.fn("ST_MakePoint", longitude, latitude), "geography");
+  // Guard the geography cast itself so that legacy coordinates cannot be normalized by PostGIS.
+  const position = sequelize.literal(`
+    CASE WHEN "Event"."latitude" BETWEEN -90 AND 90 AND "Event"."longitude" BETWEEN -180 AND 180
+      THEN ST_MakePoint("Event"."longitude", "Event"."latitude")::geography
+    END
+  `);
+  const distance = sequelize.fn("ST_Distance", origin, position);
+  const attributes: FindAttributeOptions = { include: [[distance, "distance"]] };
+  return {
+    attributes,
+    where: sequelize.where(sequelize.fn("ST_DWithin", origin, position, radius), true),
+  };
+}
+
+class EventService {
+  async getNearbyEvents(geo: GeoQueryInput, userId: string) {
+    const now = new Date(Date.now());
+    const geographic = geographicEventQuery(geo);
     return Event.findAll({
-      attributes: {
-        include: [[sequelize.fn("ST_Distance", origin, position), "distance"]],
-      },
+      attributes: geographic.attributes,
       where: {
         ...visibleEvents(userId),
-        latitude: { [Op.between]: [-90, 90] },
-        longitude: { [Op.between]: [-180, 180] },
-        [Op.and]: sequelize.where(sequelize.fn("ST_DWithin", origin, position, radius), true),
+        ...eventWindow(now, new Date(now.getTime() + RADAR_EVENT_LOOKAHEAD_MS)),
+        [Op.and]: geographic.where,
       },
-      order: [[sequelize.literal("distance"), "ASC"]],
+      order: [[sequelize.col("distance"), "ASC"], ["eventId", "ASC"]],
       limit: 50,
     });
   }
@@ -61,14 +81,27 @@ class EventService {
     return Event.create({ ...eventData, userId, isPublic: eventData.isPublic ?? true });
   }
 
-  async findAll(page: number, limit: number, all: boolean, userId?: string) {
+  async findAll({ page = 1, limit = 10, all, category, geo }: EventListQuery, userId?: string) {
+    const now = new Date(Date.now());
+    const geographic = geo && geographicEventQuery(geo);
+    if (geo) {
+      await assertSearchRadius(geo.radius, userId);
+    }
     const options: FindOptions<EventAttributes> = {
-      where: visibleEvents(userId),
+      attributes: geographic?.attributes,
+      where: {
+        ...visibleEvents(userId),
+        ...eventWindow(now),
+        ...(category !== undefined && { category }),
+        ...(geographic && { [Op.and]: geographic.where }),
+      },
       include: eventAssociations,
-      order: [["eventId", "ASC"]],
+      order: geographic
+        ? [[sequelize.col("distance"), "ASC"], ["eventId", "ASC"]]
+        : [["eventId", "ASC"]],
     };
 
-    if (all) {
+    if (all === "true") {
       return Event.findAll(options);
     }
 

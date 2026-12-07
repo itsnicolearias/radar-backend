@@ -3,11 +3,12 @@ import type { Client } from "pg";
 import { DataTypes, type QueryInterface } from "sequelize";
 import request from "supertest";
 import app from "../app";
-import { sequelize } from "../models";
+import { Event, Subscription, sequelize } from "../models";
+import type { EventCreationAttributes } from "../interfaces/event.interface";
 import eventService from "../services/event.service";
 import { generateToken } from "../utils/jwt";
 
-const schema = `be01_${randomUUID().replace(/-/g, "")}`;
+const schema = `events_${randomUUID().replace(/-/g, "")}`;
 const owner = randomUUID();
 const visitor = randomUUID();
 const thirdUser = randomUUID();
@@ -31,48 +32,66 @@ const validEvent = () => ({
 const createEvent = (fields: Record<string, unknown> = {}, userId = owner) =>
   request(app).post(events).set("Authorization", auth(userId)).send({ ...validEvent(), ...fields });
 
-type Migration = { up: (_queryInterface: QueryInterface) => Promise<void> };
+type Migration = { up: (_queryInterface: QueryInterface, _types: typeof DataTypes) => Promise<void> };
+const hour = 60 * 60 * 1000;
+const origin = { latitude: 0, longitude: 0, radius: 5000 };
+const radar = "/api/radar/nearby";
+
+const insertEvent = (fields: Partial<EventCreationAttributes> = {}) => Event.create({
+  userId: owner,
+  title: "Fixture",
+  location: "Venue",
+  latitude: 0,
+  longitude: 0,
+  startDate: new Date(Date.now() - hour),
+  endDate: new Date(Date.now() + hour),
+  category: "music",
+  ...fields,
+});
 
 describe("Event API", () => {
   beforeAll(async () => {
     sequelize.addHook("afterConnect", async (client: Client) => {
       await client.query(`SET search_path TO "${schema}", public`);
+      await client.query("SET TIME ZONE 'Pacific/Auckland'");
     });
     await sequelize.query(`CREATE SCHEMA "${schema}"`);
-    await sequelize.query(`
-      CREATE TABLE users (
-        user_id uuid PRIMARY KEY,
-        display_name text,
-        email text,
-        password_hash text
-      )
-    `);
-    await sequelize.query(`
-      INSERT INTO users VALUES
-        ($1, 'Organizer', 'owner@example.com', 'private-hash'),
-        ($2, 'Visitor', 'visitor@example.com', 'another-hash'),
-        ($3, 'Third', 'third@example.com', 'third-hash')
-    `, { bind: [owner, visitor, thirdUser] });
-
+    const { default: users } = await import("../migrations/20250124000001-create-users-table");
+    const { default: profiles } = await import("../migrations/20250124000002-create-profiles-table");
     const migrations = [
+      users,
+      profiles,
       await import("../migrations/20251031033621-create-events-table"),
       await import("../migrations/20251031033632-create-event-interests-table"),
       await import("../migrations/20251105074503-create-subscription-plans-table"),
       await import("../seeders/20251105074535-add-subscription-plans"),
+      await import("../migrations/20251105181858-create-signals-table"),
       await import("../migrations/20261207121000-guard-event-writes"),
     ] as unknown as Migration[];
 
     for (const migration of migrations) {
-      await migration.up(sequelize.getQueryInterface());
+      await migration.up(sequelize.getQueryInterface(), DataTypes);
     }
+    await sequelize.query("ALTER TABLE users ADD COLUMN display_name text, ADD COLUMN is_visible boolean NOT NULL DEFAULT false");
     await sequelize.getQueryInterface().addColumn({ tableName: "events", schema }, "category", {
       type: DataTypes.STRING,
     });
+    await Subscription.schema(schema).sync();
+
+    await sequelize.query(`
+      INSERT INTO users (user_id, first_name, last_name, display_name, email, password_hash)
+      VALUES
+        ($1, 'Event', 'Owner', 'Organizer', 'owner@example.com', 'private-hash'),
+        ($2, 'Event', 'Visitor', 'Visitor', 'visitor@example.com', 'another-hash'),
+        ($3, 'Third', 'User', 'Third', 'third@example.com', 'third-hash')
+    `, { bind: [owner, visitor, thirdUser] });
   }, 30000);
 
   beforeEach(async () => {
     await sequelize.query("TRUNCATE events, event_interests");
   });
+
+  afterEach(() => jest.restoreAllMocks());
 
   afterAll(async () => {
     try {
@@ -90,7 +109,7 @@ describe("Event API", () => {
     expect(privateEvent.status).toBe(201);
     expect(privateEvent.body).toMatchObject({
       isPublic: false, category: "music", location: "Buenos Aires", userId: owner,
-      latitude: "0.0000000", longitude: "0.0000000",
+      latitude: 0, longitude: 0,
     });
     const publicEvent = await createEvent({ latitude: -90, longitude: 180 }, visitor);
     expect(publicEvent.status).toBe(201);
@@ -212,14 +231,164 @@ describe("Event API", () => {
     });
   });
 
-  it("filters visible nearby events in the existing PostGIS query", async () => {
-    const visible = await createEvent();
-    const hidden = await createEvent({ isPublic: false });
-    const origin = { latitude: -34.6037, longitude: -58.3816, radius: 1000 };
+  it("applies the exact UTC start and end boundaries and keeps a multi-day event visible", async () => {
+    // US daylight saving starts on this date. The window still spans exactly 24 elapsed hours.
+    const now = Date.parse("2027-03-14T09:30:00Z");
+    const clock = jest.spyOn(Date, "now").mockReturnValue(now);
+    const boundary = await insertEvent({ startDate: new Date(now + 24 * hour), endDate: new Date(now + 26 * hour) });
+    const afterBoundary = await insertEvent({ startDate: new Date(now + 24 * hour + 1), endDate: new Date(now + 26 * hour) });
+    const later = await insertEvent({ startDate: new Date(now + 25 * hour), endDate: new Date(now + 26 * hour) });
+    const festival = await insertEvent({ startDate: new Date(now), endDate: new Date(now + 72 * hour) });
+    const ended = await insertEvent({ endDate: new Date(now) });
+    await insertEvent({ startDate: new Date(now - 2 * hour), endDate: new Date(now - hour) });
+
+    const nearbyIds = async () => (await eventService.getNearbyEvents(origin, visitor)).map(({ eventId }) => eventId);
+    expect((await nearbyIds()).sort()).toEqual([boundary.eventId, festival.eventId].sort());
+
+    const tab = await request(app).get(events);
+    expect(tab.status).toBe(200);
+    expect(tab.body.count).toBe(4);
+    expect(tab.body.rows.map(({ eventId }: { eventId: string }) => eventId).sort())
+      .toEqual([boundary.eventId, afterBoundary.eventId, later.eventId, festival.eventId].sort());
+
+    for (const elapsed of [0, 24 * hour, 48 * hour, 72 * hour - 1]) {
+      clock.mockReturnValue(now + elapsed);
+      expect(await nearbyIds()).toContain(festival.eventId);
+    }
+    clock.mockReturnValue(now + 72 * hour);
+    expect(await nearbyIds()).toEqual([]);
+    const all = await request(app).get(events).query({ all: true });
+    expect(all.body).toEqual([]);
+    expect((await request(app).get(`${events}/${ended.eventId}`).set("Authorization", auth(owner))).status).toBe(200);
+  });
+
+  it("applies privacy, valid coordinates and distance before the Radar limit", async () => {
+    const ended = { startDate: new Date(Date.now() - 2 * hour), endDate: new Date(Date.now() - hour) };
+    await Event.bulkCreate(Array.from({ length: 51 }, (_, index) => ({
+      ...ended, userId: owner, title: `Ended ${index}`, latitude: 0, longitude: 0, location: "Venue",
+    })));
+    const distant = await insertEvent({ longitude: 0.027, price: 12.34 });
+    const hidden = await insertEvent({ isPublic: false });
+    await insertEvent({ longitude: 0.055 });
+
+    await sequelize.transaction(async (transaction) => {
+      await sequelize.query("ALTER TABLE events DISABLE TRIGGER radar_validate_event_write", { transaction });
+      await sequelize.query(`
+        INSERT INTO events (event_id, user_id, title, latitude, longitude, start_date, end_date, created_at, updated_at)
+        VALUES
+          ($1, $4, 'Missing coordinate', NULL, 0, now(), now() + interval '1 hour', now(), now()),
+          ($2, $4, 'Far out of range', 360, 0, now(), now() + interval '1 hour', now(), now()),
+          ($3, $4, 'NaN', 'NaN', 0, now(), now() + interval '1 hour', now(), now())
+      `, { bind: [randomUUID(), randomUUID(), randomUUID(), owner], transaction });
+      await sequelize.query("ALTER TABLE events ENABLE TRIGGER radar_validate_event_write", { transaction });
+    });
+
+    expect(await eventService.getNearbyEvents({ ...origin, radius: 2000 }, visitor)).toEqual([]);
     const results = await eventService.getNearbyEvents(origin, visitor);
-    expect(results.map(({ eventId }) => eventId)).toEqual([visible.body.eventId]);
+    expect(results.map(({ eventId }) => eventId)).toEqual([distant.eventId]);
+    expect(results[0].toJSON()).toMatchObject({
+      latitude: 0, longitude: 0.027, price: 12.34, distance: expect.any(Number),
+    });
+    expect(Number(results[0].get("distance"))).toBeCloseTo(3005.63, 1);
     const ownerResults = await eventService.getNearbyEvents(origin, owner);
-    expect(ownerResults.map(({ eventId }) => eventId)).toEqual(expect.arrayContaining([visible.body.eventId, hidden.body.eventId]));
+    expect(ownerResults.map(({ eventId }) => eventId)).toEqual([hidden.eventId, distant.eventId]);
+
+    const shorterRadius = await request(app).get(events).query({ ...origin, radius: 2000 });
+    expect(shorterRadius.body).toEqual({ count: 0, rows: [] });
+    const geo = await request(app).get(events).query({ ...origin, all: true });
+    expect(geo.status).toBe(200);
+    expect(geo.body.map(({ eventId }: { eventId: string }) => eventId)).toEqual([distant.eventId]);
+  });
+
+  it("keeps filters and stable distance order across pages, count and all=true", async () => {
+    const firstId = "00000000-0000-4000-8000-000000000001";
+    const secondId = "00000000-0000-4000-8000-000000000002";
+    await insertEvent({ eventId: secondId });
+    await insertEvent({ eventId: firstId });
+    const farther = await insertEvent({ longitude: 0.027, startDate: new Date(Date.now() + 25 * hour), endDate: new Date(Date.now() + 26 * hour) });
+    const hidden = await insertEvent({ isPublic: false });
+    await insertEvent({ longitude: 0.06 });
+    await insertEvent({ category: "sports" });
+    await insertEvent({ endDate: new Date(Date.now() - 1) });
+
+    for (const userId of [visitor, thirdUser]) {
+      expect((await request(app).post(`${events}/${firstId}/interest`).set("Authorization", auth(userId))).status).toBe(204);
+    }
+
+    const query = { ...origin, category: "music", limit: 1 };
+    const firstPage = await request(app).get(events).query(query);
+    expect(firstPage.status).toBe(200);
+    expect(firstPage.body).toMatchObject({
+      count: 3, rows: [{ eventId: firstId, InterestedUsers: expect.arrayContaining([{ userId: visitor, displayName: "Visitor" }]) }],
+    });
+    expect(firstPage.body.rows[0].InterestedUsers).toHaveLength(2);
+    const secondPage = await request(app).get(events).query({ ...query, page: 2 });
+    expect(secondPage.body).toMatchObject({ count: 3, rows: [{ eventId: secondId }] });
+    const emptyPage = await request(app).get(events).query({ ...query, page: 4 });
+    expect(emptyPage.body).toEqual({ count: 3, rows: [] });
+
+    const all = await request(app).get(events).query({ ...query, all: true });
+    expect(all.body.map(({ eventId }: { eventId: string }) => eventId)).toEqual([firstId, secondId, farther.eventId]);
+    const own = await request(app).get(events).set("Authorization", auth(owner)).query({ ...query, all: true });
+    expect(own.body).toHaveLength(4);
+    expect(own.body).toEqual(expect.arrayContaining([expect.objectContaining({ eventId: hidden.eventId })]));
+    const categoryOnly = await request(app).get(events).query({ category: "sports" });
+    expect(categoryOnly.body).toMatchObject({ count: 1, rows: [{ category: "sports" }] });
+  });
+
+  it.each([
+    { latitude: 0 },
+    { longitude: 0, radius: 5000 },
+    { latitude: 0, longitude: 0 },
+    { ...origin, radius: "" },
+    { ...origin, latitude: 91 },
+    { ...origin, longitude: "Infinity" },
+    { ...origin, radius: 0 },
+  ])("rejects invalid geographic queries %j", async (query) => {
+    expect((await request(app).get(events).query(query)).status).toBe(400);
+  });
+
+  it("uses the requested origin and plan radius for Radar and the Events tab", async () => {
+    const event = await insertEvent({ longitude: 0.027 });
+    await sequelize.query(`
+      UPDATE users SET last_latitude = 20, last_longitude = 20 WHERE user_id = $1;
+    `, { bind: [owner] });
+    await sequelize.query(`
+      UPDATE users SET last_latitude = 0, last_longitude = 0.027, is_visible = true, is_verified = true
+      WHERE user_id = $1;
+    `, { bind: [visitor] });
+    await sequelize.query("INSERT INTO profiles (profile_id, user_id) VALUES ($1, $2)", { bind: [randomUUID(), visitor] });
+    await sequelize.query("INSERT INTO signals (signal_id, sender_id, created_at) VALUES ($1, $2, now())", { bind: [randomUUID(), visitor] });
+    await sequelize.query(`
+      INSERT INTO subscriptions (subscription_id, user_id, plan_id, status, start_date, end_date, created_at, updated_at)
+      SELECT $1, $2, subscription_plan_id, 'active', now() - interval '1 day', now() + interval '1 day', now(), now()
+      FROM subscription_plans WHERE name = 'Free'
+    `, { bind: [randomUUID(), owner] });
+
+    const radarQuery = (radius: number) => request(app).get(radar).set("Authorization", auth(owner)).query({ ...origin, radius });
+    expect((await radarQuery(2000)).body.data).toEqual({ events: [], users: [], signals: [] });
+    const nearby = await radarQuery(5000);
+    expect(nearby.status).toBe(200);
+    expect(nearby.body.data).toMatchObject({
+      events: [{ eventId: event.eventId, distance: expect.any(Number) }],
+      users: [{ userId: visitor, lastLatitude: 0, lastLongitude: 0.027, distance: expect.any(Number) }],
+      signals: [{ senderId: visitor, distance: expect.any(Number) }],
+    });
+    expect((await radarQuery(10_000)).status).toBe(200);
+    expect((await radarQuery(10_001)).status).toBe(403);
+    const geoList = (radius: number) => request(app).get(events).set("Authorization", auth(owner)).query({ ...origin, radius, all: true });
+    expect((await geoList(10_001)).status).toBe(403);
+    expect((await request(app).get(events).query({ ...origin, radius: 10_001 })).status).toBe(403);
+
+    await sequelize.query(`
+      UPDATE subscriptions SET plan_id = (SELECT subscription_plan_id FROM subscription_plans WHERE name = 'Radar Plus')
+      WHERE user_id = $1
+    `, { bind: [owner] });
+    expect((await radarQuery(30_000)).status).toBe(200);
+    expect((await radarQuery(30_001)).status).toBe(403);
+    expect((await geoList(30_000)).status).toBe(200);
+    await sequelize.query("UPDATE subscriptions SET end_date = now() WHERE user_id = $1", { bind: [owner] });
+    expect((await radarQuery(10_001)).status).toBe(403);
   });
 });
 
@@ -230,8 +399,8 @@ async function createPlans() {
   `);
   const migration = await import("../migrations/20261207120000-enable-event-creation-for-plans") as unknown as Migration;
   const queryInterface = sequelize.getQueryInterface();
-  await migration.up(queryInterface);
-  await migration.up(queryInterface);
+  await migration.up(queryInterface, DataTypes);
+  await migration.up(queryInterface, DataTypes);
   const [rows] = await sequelize.query("SELECT name, features FROM subscription_plans ORDER BY name");
   return rows;
 }

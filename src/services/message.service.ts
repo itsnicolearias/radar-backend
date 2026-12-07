@@ -47,7 +47,13 @@ export const sendMessage = async (senderId: string, data: SendMessageInput): Pro
       throw notFound("Signal not found");
     }
 
-    const radarConnections = await getNearbyUsers(receiver.userId, { latitude: sender.lastLatitude, longitude: sender.lastLongitude, radius: 5000 });
+    const radarConnections = receiver.lastLatitude === null || receiver.lastLongitude === null
+      ? []
+      : await getNearbyUsers(receiver.userId, {
+        latitude: Number(receiver.lastLatitude),
+        longitude: Number(receiver.lastLongitude),
+        radius: 5000,
+      });
     const isReceiverInRadar = radarConnections.some(
       (connection: IRadarUserResponse) => connection.userId === signal.senderId
     );

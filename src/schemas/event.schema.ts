@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { latitudeSchema, longitudeSchema, radiusSchema } from "./geo.schema";
 
 /**
  * @swagger
@@ -21,11 +22,14 @@ import { z } from "zod";
  *           type: string
  *           nullable: true
  *         latitude:
- *           type: string
+ *           type: number
  *           nullable: true
  *         longitude:
- *           type: string
+ *           type: number
  *           nullable: true
+ *         distance:
+ *           type: number
+ *           description: Distance in meters, present in geographic results.
  *         startDate:
  *           type: string
  *           format: date-time
@@ -38,7 +42,7 @@ import { z } from "zod";
  *         maxAttendees:
  *           type: integer
  *         price:
- *           type: string
+ *           type: number
  *           nullable: true
  *         category:
  *           type: string
@@ -88,13 +92,13 @@ const eventFields = z.object({
   title: z.string().min(1).max(100),
   description: z.string().optional(),
   location: z.string().trim().min(1).max(150),
-  latitude: z.number().min(-90).max(90).transform(String),
-  longitude: z.number().min(-180).max(180).transform(String),
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
   startDate: z.string().datetime({ offset: true }).transform((value) => new Date(value)),
   endDate: z.string().datetime({ offset: true }).transform((value) => new Date(value)),
   isPublic: z.boolean().optional(),
   maxAttendees: z.number().int().min(-2147483648).max(2147483647).optional(),
-  price: z.number().min(-99999999.99).max(99999999.99).transform(String).optional(),
+  price: z.number().min(-99999999.99).max(99999999.99).optional(),
   category: z.string().max(255).optional(),
 });
 
@@ -111,4 +115,19 @@ export const eventListSchema = z.object({
   page: positiveInteger.optional(),
   limit: positiveInteger.optional(),
   all: z.enum(["true", "false"]).optional(),
+  latitude: latitudeSchema.optional(),
+  longitude: longitudeSchema.optional(),
+  radius: radiusSchema.optional(),
+  category: z.string().min(1).max(255).optional(),
+}).transform(({ latitude, longitude, radius, ...query }, ctx) => {
+  if (latitude === undefined && longitude === undefined && radius === undefined) {
+    return { ...query, geo: undefined };
+  }
+  if (latitude === undefined || longitude === undefined || radius === undefined) {
+    ctx.addIssue({ code: "custom", message: "latitude, longitude and radius must be provided together" });
+    return z.NEVER;
+  }
+  return { ...query, geo: { latitude, longitude, radius } };
 });
+
+export type EventListQuery = z.output<typeof eventListSchema>;

@@ -1,8 +1,6 @@
 import { Router } from "express"
 import * as radarController from "../controllers/radar.controller"
 import { authenticate } from "../middlewares/auth.middleware"
-import { validate } from "../middlewares/validation.middleware"
-import { geoQuerySchema } from "../schemas/geo.schema"
 
 const router = Router()
 
@@ -11,6 +9,7 @@ const router = Router()
  * /api/radar/nearby:
  *   get:
  *     summary: Get nearby users, events, and signals
+ *     description: All results use the requested coordinates. Events are visible from exactly 24 hours before the start until the end. Public events and the organizer's own private events are ordered by distance and event ID.
  *     tags: [Radar]
  *     security:
  *       - bearerAuth: []
@@ -32,7 +31,10 @@ const router = Router()
  *         schema:
  *           type: number
  *           default: 1000
- *         description: Search radius in meters
+ *           minimum: 0
+ *           exclusiveMinimum: true
+ *           maximum: 50000
+ *         description: Search radius in meters, limited by the caller's subscription plan.
  *     responses:
  *       200:
  *         description: An object containing lists of nearby users, events, and signals
@@ -60,7 +62,11 @@ const router = Router()
  *                         $ref: '#/components/schemas/Signal'
  *       401:
  *         description: Unauthorized
+ *       403:
+ *         description: The radius exceeds the subscription plan limit.
+ *       422:
+ *         description: Invalid coordinates or radius.
  */
-router.get("/nearby", authenticate, validate(geoQuerySchema), radarController.getNearby)
+router.get("/nearby", authenticate, radarController.getNearby)
 
 export default router
