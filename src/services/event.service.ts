@@ -1,150 +1,167 @@
-import { badRequest, notFound } from "@hapi/boom";
-import { TEvent } from "../interfaces/event.interface";
-import { GetNearbyUsersInput } from "../schemas/radar.schema";
-import Event from "../models/event.model";
-import EventInterest from "../models/eventInterest.model";
-import User from "../models/user.model";
-import { sequelize } from "../models";
+import { Op, type FindOptions, type Transaction, UniqueConstraintError } from "sequelize";
+import { conflict, forbidden, notFound, validationError } from "../utils/errors";
+import type { CreateEventInput, EventAttributes, UpdateEventInput } from "../interfaces/event.interface";
+import type { GetNearbyUsersInput } from "../schemas/radar.schema";
+import { Event, EventInterest, User, sequelize } from "../models";
+
+const publicUserAttributes = ["userId", "displayName"];
+const interestedUsers = {
+  association: "InterestedUsers",
+  attributes: publicUserAttributes,
+  through: { attributes: [] },
+};
+const eventAssociations = [
+  { association: "Organizer", attributes: publicUserAttributes },
+  interestedUsers,
+];
+
+function visibleEvents(userId?: string) {
+  return userId
+    ? { [Op.or]: [{ isPublic: true }, { userId }] }
+    : { isPublic: true };
+}
+
+function assertVisible(event: Event | null, userId: string): asserts event is Event {
+  if (!event || (!event.isPublic && event.userId !== userId)) {
+    throw notFound("Event not found");
+  }
+}
 
 class EventService {
-  async getNearbyEvents(data: GetNearbyUsersInput) {
-    try {
-      const { latitude, longitude, radius } = data;
+  async getNearbyEvents({ latitude, longitude, radius }: GetNearbyUsersInput, userId: string) {
+    const origin = sequelize.cast(sequelize.fn("ST_MakePoint", longitude, latitude), "geography");
+    const position = sequelize.cast(
+      sequelize.fn("ST_MakePoint", sequelize.col("longitude"), sequelize.col("latitude")),
+      "geography"
+    );
 
-      const nearbyEvents = await Event.findAll({
-          attributes: {
-            include: [
-              [
-                sequelize.fn(
-                  'ST_Distance',
-                  sequelize.cast(sequelize.fn('ST_MakePoint', longitude, latitude), 'geography'),
-                  sequelize.cast(sequelize.fn('ST_MakePoint', sequelize.col('longitude'), sequelize.col('latitude')), 'geography')
-                ),
-                'distance',
-              ],
-            ],
-          },
-          where: sequelize.where(
-            sequelize.fn(
-              'ST_DWithin',
-              sequelize.cast(sequelize.fn('ST_MakePoint', longitude, latitude), 'geography'),
-              sequelize.cast(sequelize.fn('ST_MakePoint', sequelize.col('longitude'), sequelize.col('latitude')), 'geography'),
-              radius
-            ),
-            true
-          ),
-          order: [[sequelize.literal('distance'), 'ASC']],
-          limit: 50,
-        });
-
-      return nearbyEvents;
-    } catch (error) {
-      throw badRequest(error);
-    }
+    return Event.findAll({
+      attributes: {
+        include: [[sequelize.fn("ST_Distance", origin, position), "distance"]],
+      },
+      where: {
+        ...visibleEvents(userId),
+        latitude: { [Op.between]: [-90, 90] },
+        longitude: { [Op.between]: [-180, 180] },
+        [Op.and]: sequelize.where(sequelize.fn("ST_DWithin", origin, position, radius), true),
+      },
+      order: [[sequelize.literal("distance"), "ASC"]],
+      limit: 50,
+    });
   }
 
-  async create(eventData: TEvent, userId: string) {
-    try {
-      const event = await Event.create({ ...eventData, userId, isPublic: eventData.isPublic || true });
-      return event;
-    } catch (error) {
-      throw badRequest(error);
+  async create(eventData: CreateEventInput, userId: string) {
+    if (eventData.endDate <= eventData.startDate) {
+      throw validationError("endDate must be after startDate");
     }
+    if (eventData.endDate.getTime() <= Date.now()) {
+      throw validationError("endDate must be in the future");
+    }
+
+    return Event.create({ ...eventData, userId, isPublic: eventData.isPublic ?? true });
   }
 
-  async findAll(page: number, limit: number, all: boolean) {
-    try {
-      if (all) {
-        const events = await Event.findAll({ include: ["Organizer", "InterestedUsers"] });
-        return events;
-      }
+  async findAll(page: number, limit: number, all: boolean, userId?: string) {
+    const options: FindOptions<EventAttributes> = {
+      where: visibleEvents(userId),
+      include: eventAssociations,
+      order: [["eventId", "ASC"]],
+    };
 
-      const offset = (page - 1) * limit;
-      const events = await Event.findAndCountAll({
-        offset,
-        limit,
-        include: ["Organizer", "InterestedUsers"],
-      });
-      return events;
-    } catch (error) {
-      throw badRequest(error);
+    if (all) {
+      return Event.findAll(options);
     }
+
+    return Event.findAndCountAll({
+      ...options,
+      distinct: true,
+      offset: (page - 1) * limit,
+      limit,
+    });
   }
 
-  async findById(eventId: string) {
-    try {
-      const event = await Event.findByPk(eventId, { include: ["Organizer", "InterestedUsers"] });
-      if (!event) {
-        throw notFound("Event not found");
-      }
-      return event;
-    } catch (error) {
-      throw badRequest(error);
+  async findById(eventId: string, userId: string, transaction?: Transaction) {
+    const event = await Event.findOne({
+      where: { eventId, ...visibleEvents(userId) },
+      include: eventAssociations,
+      transaction,
+    });
+    if (!event) {
+      throw notFound("Event not found");
     }
+    return event;
   }
 
-  async update(eventId: string, eventData: Partial<TEvent>, userId: string) {
-    try {
-      const event = await this.findById(eventId);
+  async update(eventId: string, eventData: UpdateEventInput, userId: string) {
+    return sequelize.transaction(async (transaction) => {
+      const event = await Event.findByPk(eventId, { transaction, lock: transaction.LOCK.UPDATE });
+      assertVisible(event, userId);
       if (event.userId !== userId) {
-        throw badRequest('You are not authorized to update this event', { statusCode: 403 });
+        throw forbidden("You are not authorized to update this event");
       }
-      await event.update(eventData);
-      return event;
-    } catch (error) {
-      throw badRequest(error);
-    }
+
+      if (eventData.startDate !== undefined || eventData.endDate !== undefined) {
+        const startDate = eventData.startDate ?? event.startDate;
+        const endDate = eventData.endDate ?? event.endDate;
+        if (!endDate || endDate <= startDate) {
+          throw validationError("endDate must be after startDate");
+        }
+      }
+
+      await event.update(eventData, { transaction });
+      return this.findById(eventId, userId, transaction);
+    });
   }
 
   async delete(eventId: string, userId: string) {
-    try {
-      const event = await this.findById(eventId);
+    await sequelize.transaction(async (transaction) => {
+      const event = await Event.findByPk(eventId, { transaction, lock: transaction.LOCK.UPDATE });
+      assertVisible(event, userId);
       if (event.userId !== userId) {
-        throw badRequest('You are not authorized to delete this event', { statusCode: 403 });
+        throw forbidden("You are not authorized to delete this event");
       }
-      await event.destroy();
-    } catch (error) {
-      throw badRequest(error);
-    }
+      await event.destroy({ transaction });
+    });
   }
 
   async addInterest(eventId: string, userId: string) {
     try {
-      await this.findById(eventId);
-      const user = await User.findByPk(userId);
-      if (!user) {
-        throw notFound("User not found");
-      }
-      await EventInterest.create({ eventId, userId });
+      await sequelize.transaction(async (transaction) => {
+        const event = await Event.findByPk(eventId, { transaction, lock: transaction.LOCK.UPDATE });
+        assertVisible(event, userId);
+        if (!(await User.findByPk(userId, { attributes: ["userId"], transaction }))) {
+          throw notFound("User not found");
+        }
+        await EventInterest.create({ eventId, userId }, { transaction });
+      });
     } catch (error) {
-      throw badRequest(error);
+      if (error instanceof UniqueConstraintError) {
+        throw conflict("Interest already exists");
+      }
+      throw error;
     }
   }
 
   async removeInterest(eventId: string, userId: string) {
-    try {
-      const interest = await EventInterest.findOne({
-        where: { eventId, userId },
-      });
-      if (!interest) {
+    await sequelize.transaction(async (transaction) => {
+      const event = await Event.findByPk(eventId, { transaction, lock: transaction.LOCK.UPDATE });
+      assertVisible(event, userId);
+      const removed = await EventInterest.destroy({ where: { eventId, userId }, transaction });
+      if (!removed) {
         throw notFound("Interest not found");
       }
-      await interest.destroy();
-    } catch (error) {
-      throw badRequest(error);
-    }
+    });
   }
 
-  async findInterestedUsers(eventId: string) {
-    try {
-      const event = await Event.findByPk(eventId, { include: "InterestedUsers" });
-      if (!event) {
-        throw notFound("Event not found");
-      }
-      return event;
-    } catch (error) {
-      throw badRequest(error);
+  async findInterestedUsers(eventId: string, userId: string) {
+    const event = await Event.findOne({
+      where: { eventId, ...visibleEvents(userId) },
+      include: [interestedUsers],
+    });
+    if (!event) {
+      throw notFound("Event not found");
     }
+    return event;
   }
 }
 

@@ -1,18 +1,33 @@
-import { NextFunction, Request, Response } from "express";
+import type { NextFunction, Response } from "express";
 import eventService from "../services/event.service";
-import { TEvent } from "../interfaces/event.interface";
-import { AuthRequest } from "../middlewares/auth.middleware";
+import type { ZodType } from "zod";
+import { createEventSchema, eventListSchema, updateEventSchema } from "../schemas/event.schema";
+import { badRequest, unauthorized, validationError } from "../utils/errors";
+import type { AuthRequest } from "../middlewares/auth.middleware";
+
+function parseBody<T>(schema: ZodType<T>, body: unknown): T {
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
+    throw validationError(parsed.error.issues.map(({ path, message }) =>
+      `${path.join(".")}: ${message}`
+    ).join(", "));
+  }
+  return parsed.data;
+}
+
+function authenticatedUserId(req: AuthRequest) {
+  if (!req.user) {
+    throw unauthorized();
+  }
+  return req.user.userId;
+}
 
 class EventController {
   async create(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      if (!req.user) {
-        res.status(401).json({ message: "Unauthorized" });
-        return;
-      }
       const event = await eventService.create(
-        req.body as TEvent,
-        req.user.userId
+        parseBody(createEventSchema, req.body),
+        authenticatedUserId(req)
       );
       res.status(201).json(event);
     } catch (error) {
@@ -20,23 +35,23 @@ class EventController {
     }
   }
 
-  async findAll(req: Request, res: Response, next: NextFunction) {
+  async findAll(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      const { page = 1, limit = 10, all = false } = req.query;
-      const events = await eventService.findAll(
-        Number(page),
-        Number(limit),
-        Boolean(all)
-      );
+      const parsed = eventListSchema.safeParse(req.query);
+      if (!parsed.success) {
+        throw badRequest("page and limit must be positive integers and all must be true or false");
+      }
+      const { page = 1, limit = 10, all } = parsed.data;
+      const events = await eventService.findAll(page, limit, all === "true", req.user?.userId);
       res.json(events);
     } catch (error) {
       next(error);
     }
   }
 
-  async findById(req: Request, res: Response, next: NextFunction) {
+  async findById(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      const event = await eventService.findById(req.params.eventId);
+      const event = await eventService.findById(req.params.eventId, authenticatedUserId(req));
       res.json(event);
     } catch (error) {
       next(error);
@@ -45,14 +60,10 @@ class EventController {
 
   async update(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      if (!req.user) {
-        res.status(401).json({ message: 'Unauthorized' });
-        return;
-      }
       const event = await eventService.update(
         req.params.eventId,
-        req.body as Partial<TEvent>,
-        req.user.userId,
+        parseBody(updateEventSchema, req.body),
+        authenticatedUserId(req),
       );
       res.json(event);
     } catch (error) {
@@ -62,11 +73,7 @@ class EventController {
 
   async delete(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      if (!req.user) {
-        res.status(401).json({ message: 'Unauthorized' });
-        return;
-      }
-      await eventService.delete(req.params.eventId, req.user.userId);
+      await eventService.delete(req.params.eventId, authenticatedUserId(req));
       res.status(204).send();
     } catch (error) {
       next(error);
@@ -75,11 +82,7 @@ class EventController {
 
   async addInterest(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      if (!req.user) {
-        res.status(401).json({ message: "Unauthorized" });
-        return;
-      }
-      await eventService.addInterest(req.params.eventId, req.user.userId);
+      await eventService.addInterest(req.params.eventId, authenticatedUserId(req));
       res.status(204).send();
     } catch (error) {
       next(error);
@@ -88,21 +91,17 @@ class EventController {
 
   async removeInterest(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      if (!req.user) {
-        res.status(401).json({ message: "Unauthorized" });
-        return;
-      }
-      await eventService.removeInterest(req.params.eventId, req.user.userId);
+      await eventService.removeInterest(req.params.eventId, authenticatedUserId(req));
       res.status(204).send();
     } catch (error) {
       next(error);
     }
   }
 
-  async findInterestedUsers(req: Request, res: Response, next: NextFunction) {
+  async findInterestedUsers(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      const users = await eventService.findInterestedUsers(req.params.eventId);
-      res.json(users);
+      const event = await eventService.findInterestedUsers(req.params.eventId, authenticatedUserId(req));
+      res.json(event);
     } catch (error) {
       next(error);
     }
