@@ -1,5 +1,6 @@
 import { DataTypes, Model, BelongsToGetAssociationMixin, BelongsToManyGetAssociationsMixin } from "sequelize"
 import sequelize from "../config/sequelize"
+import { decimalToNumber } from "../utils/decimal"
 import type User from "./user.model"
 
 import type { EventAttributes, EventCreationAttributes } from "../interfaces/event.interface"
@@ -12,13 +13,13 @@ class Event extends Model<EventAttributes, EventCreationAttributes> implements E
   declare title: string
   declare description: string | null
   declare location: string | null
-  declare latitude: string | null
-  declare longitude: string | null
+  declare latitude: number | null
+  declare longitude: number | null
   declare startDate: Date
   declare endDate: Date | null
   declare isPublic: boolean
   declare maxAttendees: number | null
-  declare price: string | null
+  declare price: number | null
   declare category: string | null
 
   public readonly createdAt!: Date
@@ -67,9 +68,15 @@ Event.init(
     },
     latitude: {
       type: DataTypes.DECIMAL(10, 7),
+      get() {
+        return decimalToNumber(this.getDataValue("latitude"));
+      },
     },
     longitude: {
       type: DataTypes.DECIMAL(10, 7),
+      get() {
+        return decimalToNumber(this.getDataValue("longitude"));
+      },
     },
     startDate: {
       type: DataTypes.DATE,
@@ -92,6 +99,9 @@ Event.init(
     },
     price: {
       type: DataTypes.DECIMAL(10, 2),
+      get() {
+        return decimalToNumber(this.getDataValue("price"));
+      },
     },
     category: {
       type: DataTypes.STRING,

@@ -4,19 +4,12 @@ import { sequelize } from '../models';
 import { QueryTypes } from 'sequelize';
 import boom, { badRequest } from '@hapi/boom';
 import type { ISignalResponse } from '../interfaces/signal.interface';
-import { GetNearbyUsersInput } from '../schemas/radar.schema';
-import { getUserById } from './user.service';
+import type { GeoQueryInput } from '../schemas/geo.schema';
 
 class SignalService {
-  async getNearbySignals(data: GetNearbyUsersInput, userId: string): Promise<ISignalResponse[]> {
+  async getNearbySignals({ latitude, longitude, radius }: GeoQueryInput): Promise<ISignalResponse[]> {
     try {
-      const { radius } = data;
       const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-
-      const logguedUser = await getUserById(userId);
-
-      const latitude = logguedUser.lastLatitude
-      const longitude = logguedUser.lastLongitude
 
       const sql = `
         SELECT

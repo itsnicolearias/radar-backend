@@ -1,7 +1,6 @@
 import type { Response, NextFunction } from "express"
 import type { AuthRequest } from "../middlewares/auth.middleware"
 import * as radarService from "../services/radar.service"
-import type { GetNearbyUsersInput } from "../schemas/radar.schema"
 
 export const getNearby = async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
@@ -14,13 +13,7 @@ export const getNearby = async (req: AuthRequest, res: Response, next: NextFunct
       })
     }
 
-    const data: GetNearbyUsersInput = {
-      latitude: Number(req.query.latitude),
-      longitude: Number(req.query.longitude),
-      radius: req.query.radius ? Number(req.query.radius) : 1000,
-    }
-
-    const nearbyData = await radarService.getNearbyAll(userId, data)
+    const nearbyData = await radarService.getNearbyAll(userId, req.query)
 
     return res.status(200).json({
       success: true,

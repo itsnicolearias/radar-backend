@@ -10,13 +10,13 @@ export interface EventAttributes {
   title: string;
   description: string | null;
   location: string | null;
-  latitude: string | null;
-  longitude: string | null;
+  latitude: number | null;
+  longitude: number | null;
   startDate: Date;
   endDate: Date | null;
   isPublic: boolean;
   maxAttendees: number | null;
-  price: string | null;
+  price: number | null;
   category: string | null;
 }
 
