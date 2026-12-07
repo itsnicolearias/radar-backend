@@ -1,19 +1,53 @@
-import type { QueryInterface } from "sequelize"
+import { Op, type DataTypes, type QueryInterface } from "sequelize"
 
-module.exports = {
-  async up({ sequelize }: QueryInterface) {
-    await sequelize.query(`
-      CREATE TABLE geocoding_usage (
-        provider varchar(50) PRIMARY KEY,
-        usage_day date NOT NULL,
-        daily_credits integer NOT NULL CHECK (daily_credits > 0),
-        usage_second bigint NOT NULL,
-        second_requests integer NOT NULL CHECK (second_requests > 0)
+export default {
+  up: async (queryInterface: QueryInterface, Sequelize: typeof DataTypes) => {
+    await queryInterface.sequelize.transaction(async (transaction) => {
+      await queryInterface.createTable(
+        "geocoding_usage",
+        {
+          provider: {
+            type: Sequelize.STRING(50),
+            primaryKey: true,
+          },
+          usage_day: {
+            type: Sequelize.DATEONLY,
+            allowNull: false,
+          },
+          daily_credits: {
+            type: Sequelize.INTEGER,
+            allowNull: false,
+          },
+          usage_second: {
+            type: Sequelize.BIGINT,
+            allowNull: false,
+          },
+          second_requests: {
+            type: Sequelize.INTEGER,
+            allowNull: false,
+          },
+        },
+        { transaction }
       )
-    `)
+
+      await queryInterface.addConstraint("geocoding_usage", {
+        fields: ["daily_credits"],
+        type: "check",
+        name: "geocoding_usage_daily_credits_check",
+        where: { daily_credits: { [Op.gt]: 0 } },
+        transaction,
+      })
+      await queryInterface.addConstraint("geocoding_usage", {
+        fields: ["second_requests"],
+        type: "check",
+        name: "geocoding_usage_second_requests_check",
+        where: { second_requests: { [Op.gt]: 0 } },
+        transaction,
+      })
+    })
   },
 
-  async down({ sequelize }: QueryInterface) {
-    await sequelize.query("DROP TABLE geocoding_usage")
+  down: async (queryInterface: QueryInterface) => {
+    await queryInterface.dropTable("geocoding_usage")
   },
 }

@@ -71,9 +71,9 @@ describe("Event API", () => {
       await import("../seeders/20251105074535-add-subscription-plans"),
       await import("../migrations/20251105181858-create-signals-table"),
       await import("../migrations/20261207121000-guard-event-writes"),
-      await import("../migrations/20261207122000-add-event-geocoding"),
-      await import("../migrations/20261207123000-validate-event-geocoding"),
-      await import("../migrations/20261207124000-create-geocoding-usage"),
+      (await import("../migrations/20261207122000-add-event-geocoding")).default,
+      (await import("../migrations/20261207123000-validate-event-geocoding")).default,
+      (await import("../migrations/20261207124000-create-geocoding-usage")).default,
     ] as unknown as Migration[];
 
     for (const migration of migrations) {

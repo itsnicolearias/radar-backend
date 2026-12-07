@@ -1,18 +1,7 @@
-import { DataTypes, QueryTypes, type QueryInterface, type Transaction } from "sequelize"
+import { QueryTypes, type DataTypes, type QueryInterface, type Transaction } from "sequelize"
 
 const table = "events"
 const locationSourceConstraint = "events_location_source_check"
-const columns = {
-  venue_name: DataTypes.STRING(150),
-  city: DataTypes.STRING(100),
-  province: DataTypes.STRING(100),
-  country_code: DataTypes.STRING(2),
-  place_id: DataTypes.STRING(512),
-  geocoding_provider: DataTypes.STRING(50),
-  timezone: DataTypes.STRING(100),
-  location_source: DataTypes.STRING(12),
-}
-
 async function resolveEventsTable({ sequelize }: QueryInterface, transaction: Transaction) {
   // Sequelize defaults unqualified column operations to public. Preserve PostgreSQL's search_path.
   const [relation] = await sequelize.query<{ schema: string }>(
@@ -25,14 +14,59 @@ async function resolveEventsTable({ sequelize }: QueryInterface, transaction: Tr
   return { tableName: table, schema: relation.schema }
 }
 
-module.exports = {
-  async up(queryInterface: QueryInterface) {
+export default {
+  up: async (queryInterface: QueryInterface, Sequelize: typeof DataTypes) => {
     const { sequelize } = queryInterface
     await sequelize.transaction(async (transaction) => {
       const eventsTable = await resolveEventsTable(queryInterface, transaction)
-      for (const [name, type] of Object.entries(columns)) {
-        await queryInterface.addColumn(eventsTable, name, { type, allowNull: true }, { transaction })
-      }
+      await queryInterface.addColumn(
+        eventsTable,
+        "venue_name",
+        { type: Sequelize.STRING(150), allowNull: true },
+        { transaction }
+      )
+      await queryInterface.addColumn(
+        eventsTable,
+        "city",
+        { type: Sequelize.STRING(100), allowNull: true },
+        { transaction }
+      )
+      await queryInterface.addColumn(
+        eventsTable,
+        "province",
+        { type: Sequelize.STRING(100), allowNull: true },
+        { transaction }
+      )
+      await queryInterface.addColumn(
+        eventsTable,
+        "country_code",
+        { type: Sequelize.STRING(2), allowNull: true },
+        { transaction }
+      )
+      await queryInterface.addColumn(
+        eventsTable,
+        "place_id",
+        { type: Sequelize.STRING(512), allowNull: true },
+        { transaction }
+      )
+      await queryInterface.addColumn(
+        eventsTable,
+        "geocoding_provider",
+        { type: Sequelize.STRING(50), allowNull: true },
+        { transaction }
+      )
+      await queryInterface.addColumn(
+        eventsTable,
+        "timezone",
+        { type: Sequelize.STRING(100), allowNull: true },
+        { transaction }
+      )
+      await queryInterface.addColumn(
+        eventsTable,
+        "location_source",
+        { type: Sequelize.STRING(12), allowNull: true },
+        { transaction }
+      )
 
       // Sequelize 6 has no NOT VALID option. PostgreSQL enforces the CHECK on writes
       // immediately, and the next migration validates historical rows with a weaker lock.
@@ -67,13 +101,18 @@ module.exports = {
     })
   },
 
-  async down(queryInterface: QueryInterface) {
+  down: async (queryInterface: QueryInterface) => {
     await queryInterface.sequelize.transaction(async (transaction) => {
       const eventsTable = await resolveEventsTable(queryInterface, transaction)
       await queryInterface.removeConstraint(eventsTable, locationSourceConstraint, { transaction })
-      for (const name of Object.keys(columns).reverse()) {
-        await queryInterface.removeColumn(eventsTable, name, { transaction })
-      }
+      await queryInterface.removeColumn(eventsTable, "location_source", { transaction })
+      await queryInterface.removeColumn(eventsTable, "timezone", { transaction })
+      await queryInterface.removeColumn(eventsTable, "geocoding_provider", { transaction })
+      await queryInterface.removeColumn(eventsTable, "place_id", { transaction })
+      await queryInterface.removeColumn(eventsTable, "country_code", { transaction })
+      await queryInterface.removeColumn(eventsTable, "province", { transaction })
+      await queryInterface.removeColumn(eventsTable, "city", { transaction })
+      await queryInterface.removeColumn(eventsTable, "venue_name", { transaction })
     })
   },
 }
