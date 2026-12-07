@@ -1,0 +1,27 @@
+{
+  "Estación Belgrano": {
+    "latitude": -31.6375,
+    "longitude": -60.6872,
+    "source": "https://es.wikipedia.org/wiki/Estaci%C3%B3n_Santa_Fe_(Belgrano)"
+  },
+  "Teatro Municipal 1° de Mayo": {
+    "latitude": -31.65236,
+    "longitude": -60.70788,
+    "source": "https://mapcarta.com/es/W205519436"
+  },
+  "Puente Colgante": {
+    "latitude": -31.64008,
+    "longitude": -60.68133,
+    "source": "https://es.wikipedia.org/wiki/Puente_colgante_de_Santa_Fe"
+  },
+  "Estadio Brigadier López": {
+    "latitude": -31.6632167,
+    "longitude": -60.7253944,
+    "source": "https://en.wikipedia.org/wiki/Estadio_Brigadier_General_Estanislao_L%C3%B3pez"
+  },
+  "Estadio 15 de Abril": {
+    "latitude": -31.63194,
+    "longitude": -60.71583,
+    "source": "https://en.wikipedia.org/wiki/Estadio_15_de_Abril"
+  }
+}
