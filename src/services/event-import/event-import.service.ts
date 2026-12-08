@@ -104,12 +104,11 @@ export async function importEvents(
       reviewed: 0, warnings: [] as string[],
     }
     reports.push(report)
-    let batch
+    let batch: Awaited<ReturnType<EventSourceAdapter["list"]>>
     try {
       batch = await adapter.list()
     } catch (error) {
-      report.warnings.push(`source_failed: ${(error as Error).message}`)
-      continue
+      batch = { events: [], warnings: [`source_failed: ${(error as Error).message}`] }
     }
     report.rejected = batch.rejected ?? 0
     report.found = batch.events.length + report.rejected

@@ -96,6 +96,46 @@ it("reopens changed or removed drafts and retries unresolved geocoding", async (
   expect(drafts.get("1601")).toMatchObject({ unavailable: true, reviewStatus: "pending" })
 })
 
+it.each([
+  { status: 200, body: "<main></main>", warning: "no events or listing format unrecognized", cancelled: false },
+  { status: 500, body: "", warning: "HTTP 500", cancelled: true },
+])("revisits stored event details after listing HTTP $status", async ({ status, body, warning, cancelled }) => {
+  const initial = agendaAdapter(source({
+    [agendaListing]: card(fairUrl),
+    [fairUrl]: fixture("agenda-fair.html"),
+  }), 3)
+  const { previews: [draft] } = await importEvents([initial])
+  const store: ImportStore = {
+    find: jest.fn(),
+    recent: jest.fn().mockResolvedValue([draft]),
+    checked: jest.fn(),
+    isDuplicate: jest.fn(),
+    save: jest.fn(),
+  }
+  const read = jest.fn(async (url: string) => {
+    if (url === agendaListing) return { status, body }
+    return cancelled
+      ? { status: 200, body: fixture("agenda-fair.html").replace("EventScheduled", "EventCancelled") }
+      : { status: 410, body: "" }
+  })
+
+  const result = await importEvents([agendaAdapter(read, 3)], store)
+
+  expect(read).toHaveBeenCalledWith(fairUrl)
+  expect(store.recent).toHaveBeenCalledWith(initial.id, expect.any(Date), [])
+  expect(store.save).toHaveBeenCalledWith(expect.objectContaining({
+    unavailable: !cancelled,
+    reviewStatus: "pending",
+    issues: expect.arrayContaining([cancelled ? "cancelled" : "source_unavailable"]),
+  }))
+  expect(result.sources[0]).toMatchObject({
+    found: 0,
+    reviewed: 1,
+    updated: 1,
+    warnings: [expect.stringContaining(warning)],
+  })
+})
+
 it("respects robots rules and avoids following redirects to other domains", async () => {
   const request = jest.spyOn(global, "fetch")
     .mockResolvedValueOnce(new Response("User-agent: *\nDisallow: /evento/privado/"))

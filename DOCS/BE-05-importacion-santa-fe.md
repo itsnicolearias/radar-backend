@@ -34,7 +34,7 @@ EVENT_IMPORT_SOURCES_ENABLED=true npm run events:import
 | `EVENT_IMPORT_INTERVAL_MINUTES` | `1440` (24 horas) |
 | `EVENT_IMPORT_AGENDA_PAGES` | `3` (máximo configurable de 10) |
 
-El servidor de larga duración programa la primera corrida tras el intervalo, con ambos interruptores habilitados. En un despliegue serverless se puede invocar el comando de almacenamiento con el programador del entorno. El mismo bloqueo transaccional PostgreSQL evita superposición entre réplicas y comandos de almacenamiento. El proceso consulta hasta 25 detalles ausentes del listado por fuente y corrida, priorizando los que llevan más tiempo sin revisar, para eventos de los últimos 30 días o que siguen vigentes. Un HTTP 404 o 410 marca la ficha como no disponible para revisión. Los fallos transitorios se registran como advertencias. Los cambios explícitos de estado y de contenido se guardan en el borrador pendiente.
+El servidor de larga duración programa la primera corrida tras el intervalo, con ambos interruptores habilitados. En un despliegue serverless se puede invocar el comando de almacenamiento con el programador del entorno. El mismo bloqueo transaccional PostgreSQL evita superposición entre réplicas y comandos de almacenamiento. El proceso consulta hasta 25 detalles ausentes del listado por fuente y corrida, priorizando los que llevan más tiempo sin revisar, para eventos de los últimos 30 días o que siguen vigentes. La revisión de detalles continúa si el listado queda vacío o falla. Un HTTP 404 o 410 en la ficha la marca como no disponible para revisión. Los fallos transitorios se registran como advertencias. Los cambios explícitos de estado y de contenido se guardan en el borrador pendiente.
 
 ## Datos y revisión
 
