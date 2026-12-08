@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
+import { config } from "../config/config"
 import type { EventSourceAdapter, SourceEvent } from "../interfaces/event-source-adapter.interface"
 import { agendaAdapter, agendaListing, parseAgendaDetail } from "../services/event-import/agenda.adapter"
 import { capitalCulturalAdapter, cultureHome } from "../services/event-import/capital-cultural.adapter"
 import { Draft, ImportStore, importEvents, normalizeEvent } from "../services/event-import/event-import.service"
+import { municipalSources } from "../services/event-import/municipal-sources"
 import { createMunicipalReader, ReadSource } from "../services/event-import/source-http"
 
 const fairUrl = new URL("/evento/feria/", agendaListing).href
@@ -67,6 +69,45 @@ it("reads paginated Agenda cards, matches Capital Cultural referrals, and retain
     event: { start: "2026-10-23", end: "2027-02-07", address: "Piedras 7352, barrio Guadalupe" },
   })
 })
+
+it("uses configured source URLs for pagination, linked details and the cultural API", async () => {
+  const agenda = "https://agenda.example.org/calendario/listado/"
+  const culture = "https://cultura.example.org/propuestas"
+  const event = "https://agenda.example.org/calendario/evento/feria/"
+  const venue = culture + "/museos-y-salas/museo/"
+  const proposal = venue + "#ccp-propuesta-32517"
+  jest.replaceProperty(config, "eventImportAgendaUrl", agenda)
+  jest.replaceProperty(config, "eventImportCapitalCulturalUrl", culture)
+  try {
+    const read = jest.fn(source({
+      [agenda]: card("../evento/feria/") + '<div class="em-pagination"><a class="next page-numbers" href="?pno=2">2</a></div>',
+      [agenda + "?pno=2"]: "",
+      [event]: fixture("agenda-fair.html"),
+      [culture]: `<section id="agenda"><a class="cci-card" href="${event}"></a><a class="cci-card" href="museos-y-salas/museo/#ccp-propuesta-32517"></a></section>`,
+      [venue]: fixture("culture-venue.html"),
+      [culture + "/wp-json/wp/v2/cc_propuesta/32517"]: fixture("culture-proposal.json"),
+    }))
+    const report = await importEvents(municipalSources(read))
+    expect(report.totals).toEqual({ found: 3, new: 2, duplicates: 1, updated: 0, rejected: 0 })
+    expect(report.previews.map((draft) => draft.event.originalUrl)).toEqual([event, proposal])
+    expect(read).toHaveBeenCalledWith(agenda + "?pno=2")
+    expect(read).toHaveBeenCalledWith(culture + "/wp-json/wp/v2/cc_propuesta/32517")
+  } finally {
+    jest.restoreAllMocks()
+  }
+})
+
+it.each(["http://agenda.example.org/", "https://user:pass@agenda.example.org/", "not-a-url"])(
+  "rejects an invalid URL for a configured municipal source (%s)",
+  (value) => {
+    jest.replaceProperty(config, "eventImportAgendaUrl", value)
+    try {
+      expect(() => municipalSources()).toThrow("EVENT_IMPORT_AGENDA_URL must be an absolute HTTPS URL")
+    } finally {
+      jest.restoreAllMocks()
+    }
+  },
+)
 
 it("reopens changed or removed drafts and retries unresolved geocoding", async () => {
   const drafts = new Map<string, Draft>()
@@ -136,14 +177,15 @@ it.each([
   })
 })
 
-it("respects robots rules and avoids following redirects to other domains", async () => {
+it("applies robots rules on a configured origin and blocks redirects to other domains", async () => {
   const request = jest.spyOn(global, "fetch")
     .mockResolvedValueOnce(new Response("User-agent: *\nDisallow: /evento/privado/"))
     .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: "https://example.com/" } }))
   try {
-    const read = createMunicipalReader()
-    await expect(read(new URL("/evento/privado/", agendaListing).href)).rejects.toThrow("disallowed by robots.txt")
-    await expect(read(agendaListing)).rejects.toThrow("unexpected municipal URL or redirect")
+    const listing = new URL("https://agenda.example.org/listado/")
+    const read = createMunicipalReader([listing])
+    await expect(read(new URL("/evento/privado/", listing).href)).rejects.toThrow("disallowed by robots.txt")
+    await expect(read(listing.href)).rejects.toThrow("unexpected municipal URL or redirect")
     expect(request).toHaveBeenCalledTimes(2)
   } finally {
     request.mockRestore()

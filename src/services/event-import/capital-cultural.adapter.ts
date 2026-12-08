@@ -1,26 +1,39 @@
 import { load } from "cheerio"
 import type { EventSourceAdapter, SourceEvent } from "../../interfaces/event-source-adapter.interface"
-import { agendaUrl, displayedDates, object, parseAgendaDetail, textValue } from "./agenda.adapter"
+import { agendaListing, agendaUrl, displayedDates, object, parseAgendaDetail, textValue } from "./agenda.adapter"
 import { normalizeEventText } from "../../utils/normalize-event-text"
 import type { ReadSource } from "./source-http"
 
-const host = "www.santafeciudad.gov.ar"
-export const cultureHome = `https://${host}/capitalcultural/`
-const proposalApi = new URL("wp-json/wp/v2/cc_propuesta/", cultureHome)
+export const cultureHome = "https://www.santafeciudad.gov.ar/capitalcultural/"
 
-function cultureProposal(value: string) {
-  const url = new URL(value, cultureHome)
-  const id = url.hash.match(/^#ccp-propuesta-(\d+)$/)?.[1]
-  if (id && url.protocol === "https:" && [host, "santafeciudad.gov.ar"].includes(url.host) &&
-    /^\/capitalcultural\/museos-y-salas\/[\w-]+\/$/.test(url.pathname)) {
-    return { url, id }
+export function capitalCulturalAdapter(
+  read: ReadSource,
+  listing = new URL(cultureHome),
+  agendaListingUrl = new URL(agendaListing),
+): EventSourceAdapter {
+  const root = new URL(listing)
+  root.pathname = root.pathname.replace(/\/?$/, "/")
+  const proposalApi = new URL("wp-json/wp/v2/cc_propuesta/", root)
+  const venuePath = new URL("museos-y-salas/", root).pathname
+  const origins = new Set([root.origin])
+  if (["www.santafeciudad.gov.ar", "santafeciudad.gov.ar"].includes(root.host)) {
+    origins.add("https://www.santafeciudad.gov.ar")
+    origins.add("https://santafeciudad.gov.ar")
   }
-  return undefined
-}
 
-export function capitalCulturalAdapter(read: ReadSource): EventSourceAdapter {
+  function cultureProposal(value: string) {
+    if (!URL.canParse(value, root.href)) return undefined
+    const url = new URL(value, root)
+    const id = url.hash.match(/^#ccp-propuesta-(\d+)$/)?.[1]
+    if (id && origins.has(url.origin) && !url.username && !url.password &&
+      url.pathname.startsWith(venuePath) && /^[\w-]+\/$/.test(url.pathname.slice(venuePath.length))) {
+      return { url, id }
+    }
+    return undefined
+  }
+
   async function fetchEvent(originalUrl: string): Promise<SourceEvent | "unavailable"> {
-    const agenda = agendaUrl(originalUrl)
+    const agenda = agendaUrl(originalUrl, agendaListingUrl)
     if (agenda) {
       const { status, body } = await read(agenda)
       if ([404, 410].includes(status)) return "unavailable"
@@ -73,13 +86,15 @@ export function capitalCulturalAdapter(read: ReadSource): EventSourceAdapter {
   return {
     id: "santa-fe-capital-cultural",
     async list() {
-      const response = await read(cultureHome)
-      if (response.status !== 200) throw new Error(`HTTP ${response.status} for ${cultureHome}`)
+      const response = await read(listing.href)
+      if (response.status !== 200) throw new Error(`HTTP ${response.status} for ${listing.href}`)
       const $ = load(response.body)
       const urls = new Set<string>()
       $("#agenda a.cci-card[href]").each((_i, el) => {
         const href = $(el).attr("href") ?? ""
-        const url = agendaUrl(href) ?? cultureProposal(href)?.url.href
+        if (!URL.canParse(href, root.href)) return
+        const link = new URL(href, root)
+        const url = agendaUrl(link.href, agendaListingUrl) ?? cultureProposal(link.href)?.url.href
         if (url) urls.add(url)
       })
       if (!urls.size) throw new Error("no events or cultural agenda format unrecognized")

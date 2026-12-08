@@ -33,7 +33,11 @@ EVENT_IMPORT_SOURCES_ENABLED=true npm run events:import
 | `EVENT_IMPORT_SOURCES_ENABLED` | `false` |
 | `EVENT_IMPORT_SCHEDULE_ENABLED` | `false` |
 | `EVENT_IMPORT_INTERVAL_MINUTES` | `1440` (24 horas) |
+| `EVENT_IMPORT_AGENDA_URL` | `https://agenda.santafeciudad.gov.ar/eventos/` |
+| `EVENT_IMPORT_CAPITAL_CULTURAL_URL` | `https://www.santafeciudad.gov.ar/capitalcultural/` |
 | `EVENT_IMPORT_AGENDA_PAGES` | `3` (máximo configurable de 10) |
+
+Las dos URLs se pueden cambiar desde el entorno. Deben usar HTTPS y apuntar a fuentes de confianza. La URL de Agenda identifica el listado y la de Capital Cultural identifica la raíz desde la que se resuelven las propuestas y la API de WordPress. Si cambia el formato de publicación, también hay que adaptar el extractor correspondiente.
 
 El servidor de larga duración programa la primera corrida tras el intervalo, con ambos interruptores habilitados. En un despliegue serverless se puede invocar el comando de almacenamiento con el programador del entorno. El mismo bloqueo transaccional PostgreSQL evita superposición entre réplicas y comandos de almacenamiento. El proceso consulta hasta 25 detalles ausentes del listado por fuente y corrida, priorizando los que llevan más tiempo sin revisar, para eventos de los últimos 30 días o que siguen vigentes. La revisión de detalles continúa si el listado queda vacío o falla. Un HTTP 404 o 410 en la ficha la marca como no disponible para revisión. Los fallos transitorios se registran como advertencias. Los cambios explícitos de estado y de contenido se guardan en el borrador pendiente.
 

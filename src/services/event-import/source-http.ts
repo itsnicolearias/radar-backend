@@ -2,18 +2,19 @@ import robotsParser from "robots-parser"
 
 const userAgent = "RadarEventImporter"
 const maxBody = 3_000_000
-const allowedHosts = new Set(["agenda.santafeciudad.gov.ar", "www.santafeciudad.gov.ar", "santafeciudad.gov.ar"])
+const municipalOrigins = ["https://agenda.santafeciudad.gov.ar", "https://www.santafeciudad.gov.ar", "https://santafeciudad.gov.ar"]
 
 export type SourceResponse = { status: number; body: string }
 export type ReadSource = (_url: string) => Promise<SourceResponse>
 
-export function createMunicipalReader(): ReadSource {
+export function createMunicipalReader(sources: URL[] = []): ReadSource {
+  const allowedOrigins = new Set([...municipalOrigins, ...sources.map((url) => url.origin)])
   const rules = new Map<string, ReturnType<typeof robotsParser>>()
   const unavailable = new Map<string, number>()
   let nextRequest = 0
 
   async function request(url: URL, robots: boolean, redirects = 0): Promise<SourceResponse> {
-    if (url.protocol !== "https:" || !allowedHosts.has(url.host) || url.username || url.password || redirects > 3) {
+    if (url.protocol !== "https:" || !allowedOrigins.has(url.origin) || url.username || url.password || redirects > 3) {
       throw new Error("unexpected municipal URL or redirect")
     }
     const blocked = unavailable.get(url.origin)

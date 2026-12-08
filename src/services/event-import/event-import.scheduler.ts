@@ -11,7 +11,8 @@ export function startEventImportScheduler() {
 
   function schedule() {
     timer = setTimeout(() => {
-      active = runStoredImport(municipalSources())
+      active = Promise.resolve()
+        .then(() => runStoredImport(municipalSources()))
         .then((result) => logger.info("Municipal event import", result))
         .catch((error) => logger.error("Municipal event import failed", error))
         .finally(() => {

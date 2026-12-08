@@ -5,15 +5,15 @@ import type { ReadSource } from "./source-http"
 
 export const agendaListing = "https://agenda.santafeciudad.gov.ar/eventos/"
 
-export function agendaUrl(value?: string) {
+export function agendaUrl(value: string | undefined, base: URL) {
   if (!value) return undefined
   let url
   try {
-    url = new URL(value, agendaListing)
+    url = new URL(value, base)
   } catch {
     return undefined
   }
-  if (url.origin !== new URL(agendaListing).origin || !/^\/evento\/[^/]+\/?$/.test(url.pathname)) return undefined
+  if (url.origin !== base.origin || url.username || url.password || !/\/evento\/[^/]+\/?$/.test(url.pathname)) return undefined
   return url.origin + url.pathname.replace(/\/?$/, "/")
 }
 
@@ -97,7 +97,7 @@ export function parseAgendaDetail(html: string, url: string): SourceEvent | unde
   const continuous = multiday && /\b(?:ininterrumpid[oa]|sin interrupciones|abierto las 24 horas)\b/i.test(narrative ?? "")
   const sessions = multiday && /\b(?:todos los d[ií]as|cada d[ií]a|lunes a|martes a|s[aá]bados|domingos|podr[aá] visitarse|horarios|funciones)\b|\b\d{1,2}\/\d{1,2}:/i.test(narrative ?? "")
   const id = $(".em-event-single").attr("class")?.match(/\bem-event-(\d+)\b/)?.[1]
-  const canonical = agendaUrl($('link[rel="canonical"]').attr("href")) ?? url
+  const canonical = agendaUrl($('link[rel="canonical"]').attr("href"), new URL(url)) ?? url
   return {
     externalId: id ?? canonical, originalUrl: canonical, title,
     description: (textValue(schema.description) ?? narrative)?.slice(0, 700),
@@ -113,7 +113,7 @@ export function parseAgendaDetail(html: string, url: string): SourceEvent | unde
   }
 }
 
-export function agendaAdapter(read: ReadSource, maxPages: number): EventSourceAdapter {
+export function agendaAdapter(read: ReadSource, maxPages: number, listing = new URL(agendaListing)): EventSourceAdapter {
   async function detail(url: string) {
     const response = await read(url)
     if ([404, 410].includes(response.status)) return "unavailable" as const
@@ -129,20 +129,21 @@ export function agendaAdapter(read: ReadSource, maxPages: number): EventSourceAd
       const events: SourceEvent[] = []
       const warnings: string[] = []
       const urls = new Set<string>()
-      let page = agendaListing
+      let page = listing.href
       for (let index = 0; index < maxPages && page; index++) {
         const response = await read(page)
         if (response.status !== 200) throw new Error(`HTTP ${response.status} for ${page}`)
         const $ = load(response.body)
         $(".em-event.em-item[data-href]").each((_i, el) => {
-          const url = agendaUrl($(el).attr("data-href"))
+          const url = agendaUrl($(el).attr("data-href"), new URL(page))
           if (url) urls.add(url)
         })
         if (index === 0 && !urls.size) throw new Error("no events or listing format unrecognized")
         const next = $(".em-pagination a.next.page-numbers").first().attr("href")
-        const nextUrl = next ? new URL(next, agendaListing) : undefined
-        page = nextUrl?.origin === new URL(agendaListing).origin && nextUrl.pathname === "/eventos/" &&
-          /^\?pno=\d+$/.test(nextUrl.search) ? nextUrl.href : ""
+        const nextUrl = next && URL.canParse(next, page) ? new URL(next, page) : undefined
+        page = nextUrl?.origin === listing.origin && !nextUrl.username && !nextUrl.password &&
+          nextUrl.pathname.replace(/\/$/, "") === listing.pathname.replace(/\/$/, "") &&
+          /^\d+$/.test(nextUrl.searchParams.get("pno") ?? "") ? nextUrl.href : ""
       }
       if (page) warnings.push("agenda_page_limit_reached")
       for (const url of urls) {
@@ -157,7 +158,7 @@ export function agendaAdapter(read: ReadSource, maxPages: number): EventSourceAd
       return { events, warnings, rejected: urls.size - events.length }
     },
     revisit(event) {
-      const url = agendaUrl(event.originalUrl)
+      const url = agendaUrl(event.originalUrl, listing)
       if (!url) throw new Error("invalid agenda detail URL")
       return detail(url)
     },
