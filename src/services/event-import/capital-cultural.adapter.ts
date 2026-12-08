@@ -1,7 +1,7 @@
 import { load } from "cheerio"
 import type { EventSourceAdapter, SourceEvent } from "../../interfaces/event-source-adapter.interface"
 import { agendaUrl, displayedDates, object, parseAgendaDetail, textValue } from "./agenda.adapter"
-import { identityText } from "./event-import.service"
+import { normalizeEventText } from "../../utils/normalize-event-text"
 import type { ReadSource } from "./source-http"
 
 const host = "www.santafeciudad.gov.ar"
@@ -49,14 +49,14 @@ export function capitalCulturalAdapter(read: ReadSource): EventSourceAdapter {
     if (!modal.length) throw new Error("cultural proposal detail unrecognized")
     const field = (key: string) => textValue(modal.find(`.ccp-modal__${key}`).first().text())
     const readDetails = (scope: ReturnType<typeof $>, label: string) => textValue(
-      scope.find("dt").filter((_i, el) => identityText($(el).text()) === label).first().next("dd").text(),
+      scope.find("dt").filter((_i, el) => normalizeEventText($(el).text()) === label).first().next("dd").text(),
     )
     const description = textValue(load(textValue(object(post.excerpt).rendered) ?? "", {}, false).text()) ??
       field("content")?.slice(0, 350)
     const dateLabel = textValue(modal.find(".ccp-meta__fecha").text())
     const [start, end] = displayedDates(dateLabel)
     const hours = readDetails(modal, "horarios")
-    const state = identityText(modal.find(".ccp-estado").text())
+    const state = normalizeEventText(modal.find(".ccp-estado").text())
     const status = /cancelad|suspendid/.test(state) ? "cancelled" : /postergad/.test(state) ? "postponed" : undefined
     return {
       externalId: id, originalUrl: url.href, title: field("title"), description,

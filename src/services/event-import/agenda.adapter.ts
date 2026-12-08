@@ -1,6 +1,6 @@
 import { load } from "cheerio"
 import type { EventSourceAdapter, SourceEvent } from "../../interfaces/event-source-adapter.interface"
-import { identityText } from "./event-import.service"
+import { normalizeEventText } from "../../utils/normalize-event-text"
 import type { ReadSource } from "./source-http"
 
 export const agendaListing = "https://agenda.santafeciudad.gov.ar/eventos/"
@@ -71,7 +71,7 @@ export function parseAgendaDetail(html: string, url: string): SourceEvent | unde
   if (!title) return undefined
   const sections = new Map<string, string>()
   detail.find(".evento-descripcion").each((_index, element) => {
-    const heading = identityText($(element).children("h3").text())
+    const heading = normalizeEventText($(element).children("h3").text())
     const value = textValue($(element).children("div").text())
     if (value) sections.set(heading, value)
   })

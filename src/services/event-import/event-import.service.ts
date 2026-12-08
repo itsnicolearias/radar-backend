@@ -2,6 +2,7 @@ import { Temporal } from "@js-temporal/polyfill"
 import { isDeepStrictEqual } from "node:util"
 import type { EventSourceAdapter, SourceEvent } from "../../interfaces/event-source-adapter.interface"
 import type { GeocodedPlace } from "../../interfaces/geocoding.interface"
+import { normalizeEventText } from "../../utils/normalize-event-text"
 
 export const santaFeTimezone = "America/Argentina/Cordoba"
 
@@ -52,31 +53,26 @@ export interface ImportStore {
   recent(_source: string, _since: Date, _exclude: string[]): Promise<Draft[]>
   checked(_source: string, _id: string): Promise<void>
   isDuplicate(_draft: Draft): Promise<boolean>
-  save(_draft: Draft): Promise<void>
+  save(_draft: Draft): Promise<"created" | "updated" | void>
 }
 
 export type LookupAddress = (_address: string) => Promise<GeocodedPlace | null>
 
-export function identityText(value?: string | null) {
-  return (value ?? "").normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ").trim()
-}
-
 export function sameOccurrence(left: Draft, right: Draft) {
   if (left.event.originalUrl === right.event.originalUrl) return true
   const sameVenue = (["venue", "address"] as const).some((field) => {
-    const value = identityText(left.event[field])
-    return value && value === identityText(right.event[field])
+    const value = normalizeEventText(left.event[field])
+    return value && value === normalizeEventText(right.event[field])
   })
   if (sameVenue && left.startsAt && left.startsAt === right.startsAt &&
-    identityText(left.event.title) === identityText(right.event.title)) return true
+    normalizeEventText(left.event.title) === normalizeEventText(right.event.title)) return true
   const exhibits = [left, right].map(({ event }) => ({
-    title: identityText(event.title?.replace(/\s+\|\s+muestra$/i, "")),
-    isExhibit: identityText(event.category) === "muestra" || /\|\s*muestra$/i.test(event.title ?? ""),
+    title: normalizeEventText(event.title?.replace(/\s+\|\s+muestra$/i, "")),
+    isExhibit: normalizeEventText(event.category) === "muestra" || /\|\s*muestra$/i.test(event.title ?? ""),
     end: event.end?.slice(0, 10),
   }))
-  const leftStreet = identityText(left.event.address?.split(",", 1)[0])
-  const rightStreet = identityText(right.event.address?.split(",", 1)[0])
+  const leftStreet = normalizeEventText(left.event.address?.split(",", 1)[0])
+  const rightStreet = normalizeEventText(right.event.address?.split(",", 1)[0])
   return left.source !== right.source && (sameVenue || Boolean(leftStreet && leftStreet === rightStreet)) &&
     exhibits.every((item) => item.isExhibit) &&
     Boolean(exhibits[0].end && exhibits[0].end === exhibits[1].end && exhibits[0].title === exhibits[1].title)
@@ -117,7 +113,7 @@ export async function importEvents(
 
     async function processEvent(raw: SourceEvent, current?: Draft) {
       const event = Object.fromEntries(Object.entries(raw).filter(([, value]) => value !== undefined)) as unknown as SourceEvent
-      if (!validIdentity(event) || (!current && !event.title?.trim())) {
+      if (!validIdentity(event) || !event.title?.trim()) {
         report.rejected++
         report.warnings.push(`invalid_identity_or_title: ${event.originalUrl}`)
         return
@@ -150,9 +146,9 @@ export async function importEvents(
         await store?.checked(adapter.id, event.externalId)
         return
       }
-      if (store) await store.save(draft)
-      else previews.push(draft)
-      if (current) report.updated++
+      const outcome = await store?.save(draft)
+      if (!store) previews.push(draft)
+      if (current || outcome === "updated") report.updated++
       else report.new++
     }
 

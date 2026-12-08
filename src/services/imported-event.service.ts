@@ -9,21 +9,15 @@ import type {
 } from "../schemas/imported-event.schema";
 import { serverUnavailable } from "@hapi/boom";
 import { badRequest, conflict, notFound } from "../utils/errors";
+import { normalizeEventText } from "../utils/normalize-event-text";
 
 const importedEvents = { sourceType: { [Op.ne]: "user" as const } };
 const duplicateWindowMs = 60 * 60 * 1000;
 
-function normalize(value?: string | null) {
-  return (value ?? "").normalize("NFKD").toLowerCase()
-    .replace(/\p{M}/gu, "")
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
-}
-
 async function possibleDuplicates(event: Event, transaction?: Transaction) {
-  const title = normalize(event.title);
-  const location = normalize(event.location);
-  if (!title || !location) return [];
+  const title = normalizeEventText(event.title);
+  const location = normalizeEventText(event.location);
+  if (!title || !location || !event.startDate) return [];
 
   const start = event.startDate.getTime();
   const candidates = await Event.findAll({
@@ -42,7 +36,7 @@ async function possibleDuplicates(event: Event, transaction?: Transaction) {
     transaction,
   });
   return candidates.filter((candidate) =>
-    normalize(candidate.title) === title && normalize(candidate.location) === location,
+    normalizeEventText(candidate.title) === title && normalizeEventText(candidate.location) === location,
   );
 }
 
@@ -52,7 +46,7 @@ async function reviewData(event: Event, transaction?: Transaction) {
 
 function withLockedImport<T>(eventId: string, update: (_event: Event, _transaction: Transaction) => Promise<T>) {
   return sequelize.transaction(async (transaction) => {
-    const event = await Event.findOne({
+    const event = await Event.unscoped().findOne({
       where: { eventId, ...importedEvents },
       lock: transaction.LOCK.UPDATE,
       transaction,
@@ -82,7 +76,9 @@ function validatePublication(event: Event, approval: ApproveImportedEventInput) 
   }
 }
 
-export async function importEvent(data: ImportEventInput) {
+type ImportedDraftInput = Omit<ImportEventInput, "startDate"> & { startDate: Date | null };
+
+export async function ensureImportedDraft(data: ImportedDraftInput, transaction?: Transaction) {
   const identity = {
     externalId: data.externalId,
     [Op.and]: sequelize.where(
@@ -91,35 +87,42 @@ export async function importEvent(data: ImportEventInput) {
     ),
   };
 
-  const existing = await Event.findOne({ where: identity });
-  if (existing) return { created: false, ...await reviewData(existing) };
+  const existing = await Event.findOne({ where: identity, transaction });
+  if (existing) return { created: false, event: existing };
 
   const owner = await User.findOne({
     where: { userId: RADAR_EVENT_OWNER_ID, accountType: "institutional" },
     attributes: ["userId"],
+    transaction,
   });
   if (!owner) throw serverUnavailable("Run the Radar institutional account seeder before importing");
 
-  let event: Event;
+  const create = (writeTransaction?: Transaction) => Event.create({
+    ...data,
+    endDate: data.endDate ?? null,
+    userId: owner.userId,
+    isPublic: true,
+    publicationStatus: "draft",
+  }, { transaction: writeTransaction });
+
   try {
-    event = await Event.create({
-      ...data,
-      endDate: data.endDate ?? null,
-      userId: owner.userId,
-      isPublic: true,
-      publicationStatus: "draft",
-    });
+    const event = transaction ? await sequelize.transaction({ transaction }, create) : await create();
+    return { created: true, event };
   } catch (error) {
     if (!(error instanceof UniqueConstraintError)) throw error;
-    const winner = await Event.findOne({ where: identity });
+    const winner = await Event.findOne({ where: identity, transaction });
     if (!winner) throw error;
-    return { created: false, ...await reviewData(winner) };
+    return { created: false, event: winner };
   }
-  return { created: true, ...await reviewData(event) };
+}
+
+export async function importEvent(data: ImportEventInput) {
+  const { created, event } = await ensureImportedDraft(data);
+  return { created, ...await reviewData(event) };
 }
 
 export async function listEventDrafts(page: number, limit: number) {
-  const { count, rows } = await Event.findAndCountAll({
+  const { count, rows } = await Event.unscoped().findAndCountAll({
     where: { ...importedEvents, publicationStatus: "draft" },
     order: [["createdAt", "DESC"], ["eventId", "ASC"]],
     limit,
@@ -128,16 +131,20 @@ export async function listEventDrafts(page: number, limit: number) {
   return { count, rows: await Promise.all(rows.map((event) => reviewData(event))) };
 }
 
+export function returnImportToReview(
+  event: Event,
+  data: EditImportedEventInput,
+  transaction: Transaction,
+) {
+  return event.update({ ...data, publicationStatus: "draft", lastVerifiedAt: null }, { transaction });
+}
+
 export function editImportedEvent(eventId: string, data: EditImportedEventInput) {
   return withLockedImport(eventId, async (event, transaction) => {
     if (event.publicationStatus !== "draft" && event.publicationStatus !== "published") {
       throw conflict("Only draft and published imports can be edited");
     }
-    await event.update({
-      ...data,
-      publicationStatus: "draft",
-      lastVerifiedAt: null,
-    }, { transaction });
+    await returnImportToReview(event, data, transaction);
     return reviewData(event, transaction);
   });
 }

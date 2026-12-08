@@ -61,6 +61,8 @@ import { venueNameSchema } from "./place.schema";
  *         startDate:
  *           type: string
  *           format: date-time
+ *           nullable: true
+ *           description: An imported draft can await date and time confirmation.
  *         endDate:
  *           type: string
  *           format: date-time

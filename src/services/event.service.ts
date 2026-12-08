@@ -158,7 +158,7 @@ class EventService {
       if (eventData.startDate !== undefined || eventData.endDate !== undefined) {
         const startDate = eventData.startDate ?? event.startDate;
         const endDate = eventData.endDate ?? event.endDate;
-        if (!endDate || endDate <= startDate) {
+        if (!startDate || !endDate || endDate <= startDate) {
           throw validationError("endDate must be after startDate");
         }
       }

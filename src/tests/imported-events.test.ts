@@ -9,6 +9,9 @@ import addEventGeocoding from "../migrations/20261207122000-add-event-geocoding"
 import validateEventGeocoding from "../migrations/20261207123000-validate-event-geocoding";
 import moderationMigration from "../migrations/20261208120000-add-official-event-metadata";
 import accountTypeMigration from "../migrations/20261208121000-add-user-account-type";
+import observationsMigration from "../migrations/20261208122000-add-municipal-event-observations";
+import type { SourceEvent } from "../interfaces/event-source-adapter.interface";
+import { runStoredImport } from "../services/event-import/event-import.postgres";
 import seedRadar from "../seeders/20261208121500-create-radar-institutional-account";
 import { createConnection } from "../services/connection.service";
 import { sendMessage } from "../services/message.service";
@@ -120,6 +123,7 @@ describe("Official and external event moderation", () => {
     await queryInterface.removeColumn({ tableName: "users", schema }, "account_type");
     await sequelize.query("ALTER TABLE users ALTER COLUMN password_hash SET NOT NULL");
     await accountTypeMigration.up(queryInterface);
+    await observationsMigration.up(queryInterface);
     await seedRadar.up(queryInterface);
     await seedRadar.up(queryInterface);
   }, 30000);
@@ -338,4 +342,76 @@ describe("Official and external event moderation", () => {
       .toThrow("Cannot roll back event moderation while imported events exist");
     expect(await Event.findByPk(id)).toMatchObject({ publicationStatus: "cancelled" });
   });
+
+  it("stores a municipal observation once in BE-04 and reviews changes without losing moderator edits", async () => {
+    const data = importData();
+    const sourceName = "santa-fe-agenda";
+    const candidate: SourceEvent = {
+      title: data.title,
+      originalUrl: data.sourceUrl,
+      externalId: data.externalId,
+      venue: data.location,
+      start: data.startDate,
+      end: data.endDate,
+      timing: "continuous",
+    };
+    const differentSource = await importDraft({ ...data, sourceName: "Agenda de referencia" });
+    let observed = candidate;
+    const source = { id: sourceName, list: async () => ({ events: [observed], warnings: [] }) };
+
+    expect(await runStoredImport([source])).toMatchObject({ totals: { new: 1 } });
+    const { body: { rows } } = await request(app).get(`${admin}/drafts?limit=50`)
+      .set("Authorization", moderator).expect(200);
+    const review = rows.find(({ event }: { event: { externalId: string; sourceName: string } }) =>
+      event.externalId === data.externalId && event.sourceName === sourceName);
+    expect(review.event.importSnapshot).toMatchObject({ event: candidate });
+    expect(review.possibleDuplicates).toEqual(expect.arrayContaining([expect.objectContaining({ eventId: differentSource })]));
+    const id = review.event.eventId;
+
+    await request(app).post(`${admin}/import`).set("Authorization", moderator)
+      .send({ ...data, sourceName }).expect(200).expect(({ body }) => expect(body.event.eventId).toBe(id));
+    expect(await runStoredImport([source])).toMatchObject({ totals: { new: 0, duplicates: 1 } });
+
+    await request(app).patch(`${admin}/${id}`).set("Authorization", moderator)
+      .send({ title: "Título revisado", ...coords }).expect(200);
+    await request(app).post(`${admin}/${id}/approve`).set("Authorization", moderator)
+      .send({ sourceVerified: true }).expect(200);
+    const published = await request(app).get(`${events}/${id}`).set("Authorization", regular).expect(200);
+    expect(published.body).not.toHaveProperty("importSnapshot");
+
+    observed = { ...candidate, status: "cancelled" };
+    expect(await runStoredImport([source])).toMatchObject({ totals: { updated: 1 } });
+    const reopened = await Event.unscoped().findByPk(id);
+    expect(reopened).toMatchObject({ publicationStatus: "draft", title: "Título revisado", lastVerifiedAt: null });
+    expect(reopened?.importSnapshot).toMatchObject({ issues: ["cancelled"] });
+  });
+
+  it("exposes municipal sessions with missing UTC dates for moderation and blocks approval", async () => {
+    const externalId = randomUUID();
+    const event: SourceEvent = {
+      title: "Actividades separadas",
+      externalId,
+      originalUrl: "https://example.org/actividades",
+      venue: "Sala",
+      start: "2026-12-08",
+      end: "2026-12-10",
+      schedule: "Martes y jueves",
+      timing: "separate_sessions",
+    };
+
+    await runStoredImport([{ id: "santa-fe-capital-cultural", list: async () => ({ events: [event], warnings: [] }) }]);
+    const { body: { rows } } = await request(app).get(`${admin}/drafts?limit=50`)
+      .set("Authorization", moderator).expect(200);
+    const review = rows.find(({ event }: { event: { externalId: string } }) => event.externalId === externalId);
+    expect(review.event).toMatchObject({
+      publicationStatus: "draft", startDate: null, endDate: null,
+      importSnapshot: { issues: ["separate_sessions"], event: { schedule: "Martes y jueves" } },
+    });
+    await request(app).post(`${admin}/${review.event.eventId}/approve`).set("Authorization", moderator)
+      .send({ sourceVerified: true }).expect(400);
+    await expect(Event.update({
+      publicationStatus: "published", lastVerifiedAt: new Date(), endDate: new Date(), ...coords,
+    }, { where: { eventId: review.event.eventId } })).rejects.toThrow("events_verified_start_required");
+  });
+
 });

@@ -20,10 +20,11 @@ npm run --silent events:import -- --dry-run --snapshot /ruta/capturas.json
 
 El snapshot es un objeto con URL absolutas como claves y `{"status": 200, "body": "..."}` como valores. El modo dry-run imprime JSON con cifras por fuente, advertencias y vistas previas. Funciona sin conexión a la base y omite BE-03, cuyo presupuesto de Geoapify se actualiza en PostgreSQL. Los conteos de actualización y duplicados frente a registros históricos requieren una corrida con almacenamiento.
 
-Para escribir borradores, aplicar la migración en la base del entorno elegido y configurar BE-03. `EVENT_IMPORT_SOURCES_ENABLED` habilita corridas con almacenamiento tras revisar las condiciones de las fuentes.
+Para escribir borradores, aplicar las migraciones en la base del entorno elegido, aprovisionar la cuenta institucional de BE-04 y configurar BE-03. `EVENT_IMPORT_SOURCES_ENABLED` habilita corridas con almacenamiento tras revisar las condiciones de las fuentes.
 
 ```sh
 npm run migrations:run
+npx sequelize-cli db:seed --seed 20261208121500-create-radar-institutional-account.js
 EVENT_IMPORT_SOURCES_ENABLED=true npm run events:import
 ```
 
@@ -38,15 +39,15 @@ El servidor de larga duración programa la primera corrida tras el intervalo, co
 
 ## Datos y revisión
 
-Los candidatos quedan en `event_import_drafts` con `review_status = 'pending'` y evidencia de la fuente en `snapshot`. La columna relacional `review_status` contiene el estado de revisión vigente. La tabla `events` se consulta para detectar coincidencias. La aprobación y publicación quedan para el flujo editorial. Los extractos cortos se guardan como texto plano de referencia para que la revisión editorial conserve los datos factuales.
+Los borradores municipales usan el flujo de BE-04 y aparecen en `GET /api/admin/events/drafts`. El campo `importSnapshot` conserva el último dato observado para que el moderador compare la evidencia con el evento. Un cambio o retiro en origen devuelve el evento publicado a borrador para revisión y conserva los campos editados por el moderador. La publicación requiere aprobación de BE-04 y confirmación de la fuente.
 
-Las fechas sin offset se interpretan en `America/Argentina/Cordoba`, zona de Santa Fe anunciada por el sitio municipal. Los instantes confirmados se guardan en UTC. Un intervalo de varios días requiere evidencia de continuidad. Para horarios separados o continuidad ambigua se preservan las fechas y el horario originales, y los campos UTC quedan vacíos. La ausencia de datos y las contradicciones quedan registradas en `missingFields` e `issues`. BE-03 aporta un candidato de ubicación cuando devuelve una sola opción para Santa Fe Capital. El candidato queda pendiente de confirmación humana.
+Las fechas sin offset se interpretan en `America/Argentina/Cordoba`, zona de Santa Fe anunciada por el sitio municipal. Los instantes confirmados se guardan en UTC. Un intervalo de varios días requiere evidencia de continuidad. Para horarios separados o continuidad ambigua se preservan las fechas y el horario originales, y los campos UTC quedan vacíos hasta completar la revisión. La ausencia de datos y las contradicciones quedan registradas en `missingFields` e `issues`. BE-03 aporta un candidato de ubicación cuando devuelve una sola opción para Santa Fe Capital. El candidato queda pendiente de confirmación humana.
 
-En `dev` (commit base `859718b`) y las ramas y PR disponibles no se encontró BE-04. La deduplicación provisional compara identidad de origen, enlace original, o título, comienzo UTC y sede normalizados. Para muestras de ambos portales también compara título sin el sufijo «Muestra», sede o dirección, y fecha de cierre. El punto de integración con BE-04 es `ImportStore.isDuplicate`. Un futuro adaptador para flyers revisados por personas puede entregar el mismo contrato `EventSourceAdapter`.
+BE-04 reutiliza el mismo registro para cada combinación de fuente e ID externo, y presenta posibles duplicados entre fuentes para revisión. La recolección municipal omite referencias repetidas al mismo evento o muestra. Un futuro adaptador para flyers revisados por personas puede entregar el mismo contrato `EventSourceAdapter`.
 
 ## Dry-run con datos municipales
 
-El conector Firecrawl obtuvo 22 respuestas públicas, incluidas las dos páginas de Agenda, 11 fichas, la portada y tres páginas de sedes culturales, tres respuestas de la API cultural y dos robots.txt. El mismo comando de importación procesó el snapshot en modo solo lectura. La corrida HTTP directa desde Cloud falló para ambos dominios por su política de salida.
+El conector Firecrawl obtuvo 22 respuestas públicas, incluidas las dos páginas de Agenda, 11 fichas, la portada y tres páginas de sedes culturales, tres respuestas de la API cultural y dos robots.txt. El mismo comando de importación procesó el snapshot en modo solo lectura. La corrida HTTP directa desde Cloud falló para ambos dominios por su política de salida. En PostgreSQL local, la primera corrida con estas mismas capturas creó 12 borradores BE-04. La segunda identificó las 15 entradas como duplicadas y conservó los mismos 12 registros.
 
 | Fuente | Encontrados | Nuevos | Duplicados | Actualizados | Rechazados |
 | --- | ---: | ---: | ---: | ---: | ---: |

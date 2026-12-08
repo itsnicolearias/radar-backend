@@ -24,7 +24,7 @@ export interface EventAttributes extends EventLocationAttributes {
   title: string;
   description: string | null;
   venueName: string | null;
-  startDate: Date;
+  startDate: Date | null;
   endDate: Date | null;
   isPublic: boolean;
   maxAttendees: number | null;
@@ -40,6 +40,8 @@ export interface EventAttributes extends EventLocationAttributes {
   lastVerifiedAt: Date | null;
   ticketUrl: string | null;
   currency: string | null;
+  importSnapshot: unknown;
+  importCheckedAt: Date | null;
 }
 
 export type EventCreationAttributes =
