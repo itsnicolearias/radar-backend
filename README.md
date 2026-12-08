@@ -279,6 +279,36 @@ ENUMs are defined in TypeScript for type safety while using VARCHAR in the datab
 ### Testing Strategy
 Integration tests focus on API endpoints with real database interactions to ensure end-to-end functionality.
 
+## Moderación de eventos importados
+
+Prepara la cuenta institucional según la sección siguiente. Configura `RADAR_EVENT_ADMIN_USER_IDS` con los UUID de las cuentas verificadas que pueden moderar eventos, separados por comas. Una lista vacía deniega el acceso administrativo.
+
+- `POST /api/admin/events/import` crea un borrador con el enlace original. Envía un `sourceName` estable por fuente y el `externalId` que usa esa fuente. Repetir la importación devuelve el estado existente. La cuenta institucional que instala el seeder figura como propietaria técnica en `userId`. El organizador real se guarda en `organizerName`.
+- `GET /api/admin/events/drafts` muestra los borradores y las coincidencias entre fuentes. La detección compara título y ubicación normalizados y admite una diferencia de hasta una hora entre las fechas de inicio.
+- `PATCH /api/admin/events/:eventId` corrige los datos. Editar un evento publicado lo devuelve a borrador.
+- `POST /api/admin/events/:eventId/approve` publica. El moderador confirma la fuente con `sourceVerified: true`, revisa las coincidencias y envía sus IDs en `reviewedDuplicateIds`. Si hay imagen, confirma su permiso de reutilización con `imageReuseAuthorized: true` o elimina el enlace con `imageUrl: null`.
+- `POST /api/admin/events/:eventId/reject` rechaza un borrador. `POST /api/admin/events/:eventId/cancel` cancela un borrador o un evento publicado. Ambos conservan el registro y sus intereses.
+
+Radar aplica los filtros temporales y geográficos existentes a los eventos publicados. Los eventos que terminaron siguen disponibles en el historial mediante su enlace directo. La migración impide la reversión mientras haya eventos importados para preservar sus estados y su procedencia.
+
+### Cuenta institucional
+
+Ejecuta los siguientes comandos para crear o actualizar el esquema y preparar la cuenta antes de importar eventos.
+
+```sh
+npm run build
+npm run migrations:run
+npx sequelize-cli db:seed --seed 20261208121500-create-radar-institutional-account.js
+```
+
+La migración `20261208121000` asigna `personal` a las cuentas existentes y nuevas. Si ya se aplicó la versión anterior de BE-04, convierte la cuenta técnica de Radar y conserva su UUID y sus eventos. El seeder se puede ejecutar varias veces y crea la cuenta sin contraseña, token de verificación, perfil ni suscripción. El correo reservado pertenece a `.invalid` y se usa como identificador interno.
+
+Las cuentas institucionales quedan fuera de la autenticación HTTP y Socket.IO, de las consultas sociales y de las personas y señales de Radar. La base impide que almacenen coordenadas o registren actividad en `lastSeenAt`. Los eventos publicados conservan sus coordenadas y pasan por los filtros normales de Radar. El permiso de moderación sigue dependiendo de una cuenta personal verificada incluida en `RADAR_EVENT_ADMIN_USER_IDS`.
+
+La reversión del seeder se bloquea si Radar tiene eventos a su nombre. La migración de cuentas solo se revierte cuando ya no quedan cuentas institucionales.
+
+Las pruebas de integración de `imported-events.test.ts` cubren el seeder idempotente, la reserva del identificador, los intentos de autenticación y modificación de `accountType`, las interacciones sociales bloqueadas y la publicación de eventos sin suscripción institucional.
+
 ## License
 
 ISC

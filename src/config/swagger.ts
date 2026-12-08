@@ -1,3 +1,4 @@
+import path from "node:path"
 import swaggerJsdoc from "swagger-jsdoc"
 import { config } from "./config"
 
@@ -47,6 +48,11 @@ const options: swaggerJsdoc.Options = {
             userId: {
               type: "string",
               format: "uuid",
+            },
+            accountType: {
+              type: "string",
+              enum: ["personal", "institutional"],
+              readOnly: true,
             },
             firstName: {
               type: "string",
@@ -203,97 +209,6 @@ const options: swaggerJsdoc.Options = {
             },
           },
         },
-        Event: {
-          type: "object",
-          properties: {
-            id: {
-              type: "string",
-              format: "uuid",
-            },
-            userId: {
-              type: "string",
-              format: "uuid",
-            },
-            title: {
-              type: "string",
-            },
-            description: {
-              type: "string",
-            },
-            location: {
-              type: "string",
-            },
-            latitude: {
-              type: "number",
-            },
-            longitude: {
-              type: "number",
-            },
-            startDate: {
-              type: "string",
-              format: "date-time",
-            },
-            endDate: {
-              type: "string",
-              format: "date-time",
-            },
-            isPublic: {
-              type: "boolean",
-            },
-            maxAttendees: {
-              type: "integer",
-            },
-            price: {
-              type: "number",
-            },
-            createdAt: {
-              type: "string",
-              format: "date-time",
-            },
-            updatedAt: {
-              type: "string",
-              format: "date-time",
-            },
-          },
-        },
-        CreateEvent: {
-          type: "object",
-          required: ["title", "startDate"],
-          properties: {
-            title: {
-              type: "string",
-            },
-            description: {
-              type: "string",
-            },
-            location: {
-              type: "string",
-            },
-            latitude: {
-              type: "number",
-            },
-            longitude: {
-              type: "number",
-            },
-            startDate: {
-              type: "string",
-              format: "date-time",
-            },
-            endDate: {
-              type: "string",
-              format: "date-time",
-            },
-            isPublic: {
-              type: "boolean",
-            },
-            maxAttendees: {
-              type: "integer",
-            },
-            price: {
-              type: "number",
-            },
-          },
-        },
       },
     },
     security: [
@@ -302,7 +217,7 @@ const options: swaggerJsdoc.Options = {
       },
     ],
   },
-  apis: ["./src/routes/*.ts", "./src/schemas/*.ts"],
+  apis: [path.resolve(__dirname, "../routes/*.{ts,js}"), path.resolve(__dirname, "../schemas/*.{ts,js}")],
 }
 
 export const swaggerSpec = swaggerJsdoc(options)

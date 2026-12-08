@@ -33,7 +33,7 @@ class SignalService {
           WHERE created_at >= :since
           GROUP BY sender_id
         ) latest ON latest.sender_id = s.sender_id AND latest.max_created_at = s.created_at
-        WHERE ST_DWithin(
+        WHERE u.account_type = 'personal' AND ST_DWithin(
           ST_MakePoint(:lng, :lat)::geography,
           ST_MakePoint(u.last_longitude, u.last_latitude)::geography,
           :radius
@@ -60,7 +60,7 @@ class SignalService {
 
   async createSignal(senderId: string, note?: string) {
     try {
-      const user = await User.findByPk(senderId);
+      const user = await User.scope("personal").findByPk(senderId);
       if (!user) {
         throw boom.notFound('User not found');
       }
@@ -86,6 +86,7 @@ class SignalService {
         {
           model: User,
           as: 'Sender',
+          where: { accountType: 'personal' },
           attributes: ['userId', 'displayName'],
         },
       ],

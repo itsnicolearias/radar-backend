@@ -25,6 +25,12 @@ export const config = {
   jwtSecret: process.env.JWT_SECRET || "",
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || "7d",
 
+  get eventAdminUserIds() {
+    return (process.env.RADAR_EVENT_ADMIN_USER_IDS ?? "").split(",")
+      .map((id) => id.trim().toLowerCase())
+      .filter(Boolean);
+  },
+
   // Encryption
   encryptionKey: process.env.ENCRYPTION_KEY || "",
 

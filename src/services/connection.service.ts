@@ -15,12 +15,12 @@ export const createConnection = async (senderId: string, data: CreateConnectionI
       throw badRequest("Cannot send connection request to yourself")
     }
 
-    const receiver = await User.findByPk(data.receiverId)
+    const receiver = await User.scope("personal").findByPk(data.receiverId)
     if (!receiver) {
       throw notFound("Receiver not found")
     }
 
-    const sender = await User.findByPk(senderId)
+    const sender = await User.scope("personal").findByPk(senderId)
     if (!sender) {
       throw notFound("Sender not found")
     }
@@ -63,13 +63,14 @@ export const updateConnection = async (connectionId: string, userId: string, dat
         {
           model: User,
           as: "Receiver",
+          where: { accountType: "personal" },
           attributes: {
             include: [ "userId", "displayName" ],
           }  
         }]
       })
 
-    if (!connection) {
+    if (!connection || !(await User.scope("personal").findByPk(connection.senderId, { attributes: ["userId"] }))) {
       throw notFound("Connection not found")
     }
 
@@ -109,6 +110,7 @@ export const getConnectionsByUserId = async (userId: string) => {
         {
           model: User,
           as: "Sender",
+          where: { accountType: "personal" },
           attributes: {
             exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName"],
             include: [
@@ -143,6 +145,7 @@ export const getConnectionsByUserId = async (userId: string) => {
         {
           model: User,
           as: "Receiver",
+          where: { accountType: "personal" },
           attributes: {
             exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName"],
             include: [
@@ -195,6 +198,7 @@ export const getPendingConnections = async (userId: string) => {
         {
           model: User,
           as: "Sender",
+          where: { accountType: "personal" },
           attributes: {
             exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName"],
             include: [
@@ -226,6 +230,7 @@ export const getPendingConnections = async (userId: string) => {
         {
           model: User,
           as: "Receiver",
+          where: { accountType: "personal" },
           attributes: {
             exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName"],
             include: [
@@ -278,6 +283,7 @@ export const getMyPendingConnections = async (userId: string) => {
         {
           model: User,
           as: "Sender",
+          where: { accountType: "personal" },
           attributes: {
             exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName"],
           }, 
@@ -292,6 +298,7 @@ export const getMyPendingConnections = async (userId: string) => {
         {
           model: User,
           as: "Receiver",
+          where: { accountType: "personal" },
           attributes: {
             exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName"],
             include: [

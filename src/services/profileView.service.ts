@@ -9,12 +9,12 @@ import { NotificationType } from '../interfaces/notification.interface';
 class ProfileViewService {
   async createProfileView(viewerId: string, viewedId: string): Promise<IProfileViewResponse> {
     try {
-      const viewer = await User.findByPk(viewerId);
+      const viewer = await User.scope("personal").findByPk(viewerId);
       if (!viewer) {
         throw boom.notFound('Viewer not found');
       }
 
-      const viewed = await User.findByPk(viewedId);
+      const viewed = await User.scope("personal").findByPk(viewedId);
       if (!viewed) {
         throw boom.notFound('Viewed user not found');
       }
@@ -44,7 +44,7 @@ class ProfileViewService {
 
   async getProfileViews(userId: string) {
     try {
-      const user = await User.findByPk(userId);
+      const user = await User.scope("personal").findByPk(userId);
       if (!user) {
         throw boom.notFound('User not found');
       }
@@ -57,6 +57,7 @@ class ProfileViewService {
           {
             model: User,
             as: 'Viewer',
+            where: { accountType: 'personal' },
             attributes: ['userId', 'firstName', 'lastName', 'displayName'],
             include: [
               {

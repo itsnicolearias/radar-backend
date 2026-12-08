@@ -8,6 +8,8 @@ import { georefAddress } from "./fixtures/georef";
 import { GeoapifyProvider } from "../services/geocoding/geoapify.provider";
 import { reserveGeoapifyCredit } from "../services/geocoding/geocoding-budget";
 import { Event, Subscription, sequelize } from "../models";
+import accountTypeMigration from "../migrations/20261208121000-add-user-account-type";
+import moderationMigration from "../migrations/20261208120000-add-official-event-metadata";
 import type { EventCreationAttributes } from "../interfaces/event.interface";
 import eventService from "../services/event.service";
 import { generateToken } from "../utils/jwt";
@@ -83,6 +85,9 @@ describe("Event API", () => {
     await sequelize.getQueryInterface().addColumn({ tableName: "events", schema }, "category", {
       type: DataTypes.STRING,
     });
+    await sequelize.query("ALTER TABLE users ADD COLUMN email_verification_token text");
+    await moderationMigration.up(sequelize.getQueryInterface());
+    await accountTypeMigration.up(sequelize.getQueryInterface());
     await Subscription.schema(schema).sync();
 
     await sequelize.query(`
