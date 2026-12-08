@@ -279,6 +279,18 @@ ENUMs are defined in TypeScript for type safety while using VARCHAR in the datab
 ### Testing Strategy
 Integration tests focus on API endpoints with real database interactions to ensure end-to-end functionality.
 
+## Moderación de eventos importados
+
+Ejecuta el build y las migraciones. Configura `RADAR_EVENT_ADMIN_USER_IDS` con los UUID de las cuentas verificadas que pueden moderar eventos, separados por comas. Una lista vacía deniega el acceso administrativo.
+
+- `POST /api/admin/events/import` crea un borrador con el enlace original. Envía un `sourceName` estable por fuente y el `externalId` que usa esa fuente. Repetir la importación devuelve el estado existente. La cuenta institucional que crea la migración figura como propietaria técnica en `userId`. El organizador real se guarda en `organizerName`.
+- `GET /api/admin/events/drafts` muestra los borradores y las coincidencias entre fuentes. La detección compara título y ubicación normalizados y admite una diferencia de hasta una hora entre las fechas de inicio.
+- `PATCH /api/admin/events/:eventId` corrige los datos. Editar un evento publicado lo devuelve a borrador.
+- `POST /api/admin/events/:eventId/approve` publica. El moderador confirma la fuente con `sourceVerified: true`, revisa las coincidencias y envía sus IDs en `reviewedDuplicateIds`. Si hay imagen, confirma su permiso de reutilización con `imageReuseAuthorized: true` o elimina el enlace con `imageUrl: null`.
+- `POST /api/admin/events/:eventId/reject` rechaza un borrador. `POST /api/admin/events/:eventId/cancel` cancela un borrador o un evento publicado. Ambos conservan el registro y sus intereses.
+
+Radar aplica los filtros temporales y geográficos existentes a los eventos publicados. Los eventos que terminaron siguen disponibles en el historial mediante su enlace directo. La migración impide la reversión mientras haya eventos importados para preservar sus estados y su procedencia.
+
 ## License
 
 ISC

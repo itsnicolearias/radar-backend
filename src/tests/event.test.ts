@@ -8,6 +8,7 @@ import { georefAddress } from "./fixtures/georef";
 import { GeoapifyProvider } from "../services/geocoding/geoapify.provider";
 import { reserveGeoapifyCredit } from "../services/geocoding/geocoding-budget";
 import { Event, Subscription, sequelize } from "../models";
+import moderationMigration from "../migrations/20261208120000-add-official-event-metadata";
 import type { EventCreationAttributes } from "../interfaces/event.interface";
 import eventService from "../services/event.service";
 import { generateToken } from "../utils/jwt";
@@ -83,6 +84,7 @@ describe("Event API", () => {
     await sequelize.getQueryInterface().addColumn({ tableName: "events", schema }, "category", {
       type: DataTypes.STRING,
     });
+    await moderationMigration.up(sequelize.getQueryInterface());
     await Subscription.schema(schema).sync();
 
     await sequelize.query(`

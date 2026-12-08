@@ -18,20 +18,29 @@ const eventAssociations = [
   interestedUsers,
 ];
 
+const published = { publicationStatus: "published" as const };
+
 function visibleEvents(userId?: string) {
-  return userId
-    ? { [Op.or]: [{ isPublic: true }, { userId }] }
-    : { isPublic: true };
+  return {
+    ...published,
+    ...(userId ? { [Op.or]: [{ isPublic: true }, { userId }] } : { isPublic: true }),
+  };
+}
+
+function publicEventData(event: Event) {
+  const data = event.toJSON();
+  return event.sourceType === "user" ? data : { ...data, Organizer: null };
 }
 
 function assertVisible(event: Event | null, userId: string): asserts event is Event {
-  if (!event || (!event.isPublic && event.userId !== userId)) {
+  if (!event || event.publicationStatus !== "published" || (!event.isPublic && event.userId !== userId)) {
     throw notFound("Event not found");
   }
 }
 
 function assertOwned(event: Event | null, userId: string): asserts event is Event {
   assertVisible(event, userId);
+  if (event.sourceType !== "user") throw notFound("Event not found");
   if (event.userId !== userId) throw forbidden("You are not authorized to update this event");
 }
 
@@ -110,15 +119,16 @@ class EventService {
     };
 
     if (all === "true") {
-      return Event.findAll(options);
+      return (await Event.findAll(options)).map(publicEventData);
     }
 
-    return Event.findAndCountAll({
+    const { count, rows } = await Event.findAndCountAll({
       ...options,
       distinct: true,
       offset: (page - 1) * limit,
       limit,
     });
+    return { count, rows: rows.map(publicEventData) };
   }
 
   async findById(eventId: string, userId: string, transaction?: Transaction) {
@@ -130,7 +140,7 @@ class EventService {
     if (!event) {
       throw notFound("Event not found");
     }
-    return event;
+    return publicEventData(event);
   }
 
   async update(eventId: string, eventData: UpdateEventInput, userId: string) {
@@ -169,6 +179,7 @@ class EventService {
     await sequelize.transaction(async (transaction) => {
       const event = await Event.findByPk(eventId, { transaction, lock: transaction.LOCK.UPDATE });
       assertVisible(event, userId);
+      if (event.sourceType !== "user") throw notFound("Event not found");
       if (event.userId !== userId) {
         throw forbidden("You are not authorized to delete this event");
       }
@@ -197,7 +208,7 @@ class EventService {
   async removeInterest(eventId: string, userId: string) {
     await sequelize.transaction(async (transaction) => {
       const event = await Event.findByPk(eventId, { transaction, lock: transaction.LOCK.UPDATE });
-      assertVisible(event, userId);
+      if (!event || event.sourceType === "user") assertVisible(event, userId);
       const removed = await EventInterest.destroy({ where: { eventId, userId }, transaction });
       if (!removed) {
         throw notFound("Interest not found");

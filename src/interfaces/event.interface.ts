@@ -1,3 +1,4 @@
+import type { EVENT_PUBLICATION_STATUSES, EVENT_SOURCE_TYPES } from "../constants/event.constants";
 import type { z } from "zod";
 import type { createEventSchema, updateEventSchema } from "../schemas/event.schema";
 
@@ -29,6 +30,16 @@ export interface EventAttributes extends EventLocationAttributes {
   maxAttendees: number | null;
   price: number | null;
   category: string | null;
+  sourceType: typeof EVENT_SOURCE_TYPES[number];
+  sourceName: string | null;
+  sourceUrl: string | null;
+  externalId: string | null;
+  organizerName: string | null;
+  publicationStatus: typeof EVENT_PUBLICATION_STATUSES[number];
+  imageUrl: string | null;
+  lastVerifiedAt: Date | null;
+  ticketUrl: string | null;
+  currency: string | null;
 }
 
 export type EventCreationAttributes =

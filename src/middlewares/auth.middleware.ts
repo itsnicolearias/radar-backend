@@ -1,3 +1,4 @@
+import { RADAR_EVENT_OWNER_ID } from "../constants/event.constants"
 import type { Request, Response, NextFunction } from "express"
 import { verifyToken } from "../utils/jwt"
 import { unauthorized } from "../utils/errors"
@@ -20,6 +21,10 @@ export const authenticate = (req: AuthRequest, _res: Response, next: NextFunctio
 
     const token = authHeader.substring(7)
     const decoded = verifyToken(token)
+
+    if (decoded.userId === RADAR_EVENT_OWNER_ID) {
+      throw unauthorized("Institutional accounts cannot authenticate")
+    }
 
     req.user = decoded
     next()

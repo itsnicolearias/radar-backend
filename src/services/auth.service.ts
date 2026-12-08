@@ -1,3 +1,4 @@
+import { RADAR_EVENT_OWNER_ID } from "../constants/event.constants"
 import bcrypt from "bcrypt"
 import crypto from "crypto"
 import { generateToken } from "../utils/jwt"
@@ -133,7 +134,7 @@ export const loginUser = async (data: LoginUserInput): Promise<AuthResponse> => 
   try {
     const user = await User.findOne({ where: { email: data.email }, include: "Profile" })
 
-    if (!user) {
+    if (!user || user.userId === RADAR_EVENT_OWNER_ID) {
       throw unauthorized("Invalid email or password")
     }
 
