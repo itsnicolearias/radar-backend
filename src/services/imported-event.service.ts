@@ -1,12 +1,13 @@
 import { Op, Transaction, UniqueConstraintError } from "sequelize";
-import { RADAR_EVENT_OWNER_ID } from "../constants/event.constants";
-import { sequelize } from "../models";
+import { RADAR_EVENT_OWNER_ID } from "../constants/account.constants";
+import { sequelize, User } from "../models";
 import Event from "../models/event.model";
 import type {
   ApproveImportedEventInput,
   EditImportedEventInput,
   ImportEventInput,
 } from "../schemas/imported-event.schema";
+import { serverUnavailable } from "@hapi/boom";
 import { badRequest, conflict, notFound } from "../utils/errors";
 
 const importedEvents = { sourceType: { [Op.ne]: "user" as const } };
@@ -93,12 +94,18 @@ export async function importEvent(data: ImportEventInput) {
   const existing = await Event.findOne({ where: identity });
   if (existing) return { created: false, ...await reviewData(existing) };
 
+  const owner = await User.findOne({
+    where: { userId: RADAR_EVENT_OWNER_ID, accountType: "institutional" },
+    attributes: ["userId"],
+  });
+  if (!owner) throw serverUnavailable("Run the Radar institutional account seeder before importing");
+
   let event: Event;
   try {
     event = await Event.create({
       ...data,
       endDate: data.endDate ?? null,
-      userId: RADAR_EVENT_OWNER_ID,
+      userId: owner.userId,
       isPublic: true,
       publicationStatus: "draft",
     });

@@ -115,6 +115,7 @@ export default router;
  *       401: { description: Missing or invalid bearer token }
  *       403:
  *         $ref: '#/components/responses/EventModeratorRequired'
+ *       503: { description: The institutional account has not been provisioned }
  * /api/admin/events/drafts:
  *   get:
  *     summary: List imported drafts and their possible duplicates

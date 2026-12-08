@@ -1,5 +1,6 @@
-import { RADAR_EVENT_OWNER_ID } from "../constants/event.constants"
 import type { Request, Response, NextFunction } from "express"
+import { z } from "zod"
+import User from "../models/user.model"
 import { verifyToken } from "../utils/jwt"
 import { unauthorized } from "../utils/errors"
 
@@ -11,7 +12,22 @@ export interface AuthRequest extends Request {
   }
 }
 
-export const authenticate = (req: AuthRequest, _res: Response, next: NextFunction) => {
+const tokenUserId = z.string().uuid()
+
+export async function verifyPersonalToken(token: string) {
+  let decoded
+  try {
+    decoded = verifyToken(token)
+  } catch {
+    throw unauthorized("Invalid token")
+  }
+  if (!tokenUserId.safeParse(decoded?.userId).success) throw unauthorized("Invalid token")
+  const user = await User.scope("personal").findByPk(decoded.userId, { attributes: ["userId"] })
+  if (!user) throw unauthorized("Invalid token")
+  return decoded
+}
+
+export const authenticate = async (req: AuthRequest, _res: Response, next: NextFunction) => {
   try {
     const authHeader = req.headers.authorization
 
@@ -20,15 +36,9 @@ export const authenticate = (req: AuthRequest, _res: Response, next: NextFunctio
     }
 
     const token = authHeader.substring(7)
-    const decoded = verifyToken(token)
-
-    if (decoded.userId === RADAR_EVENT_OWNER_ID) {
-      throw unauthorized("Institutional accounts cannot authenticate")
-    }
-
-    req.user = decoded
+    req.user = await verifyPersonalToken(token)
     next()
   } catch (error) {
-    next(unauthorized(error))
+    next(error)
   }
 }

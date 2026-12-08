@@ -1,12 +1,18 @@
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
+import bcrypt from "bcrypt";
 import { DataTypes, type QueryInterface } from "sequelize";
 import request from "supertest";
 import app from "../app";
-import { RADAR_EVENT_OWNER_ID } from "../constants/event.constants";
+import { RADAR_EVENT_OWNER_EMAIL, RADAR_EVENT_OWNER_ID } from "../constants/account.constants";
 import addEventGeocoding from "../migrations/20261207122000-add-event-geocoding";
 import validateEventGeocoding from "../migrations/20261207123000-validate-event-geocoding";
 import moderationMigration from "../migrations/20261208120000-add-official-event-metadata";
+import accountTypeMigration from "../migrations/20261208121000-add-user-account-type";
+import seedRadar from "../seeders/20261208121500-create-radar-institutional-account";
+import { createConnection } from "../services/connection.service";
+import { sendMessage } from "../services/message.service";
+import signalService from "../services/signal.service";
 import { Event, EventInterest, Profile, sequelize, Signal, Subscription, SubscriptionPlan, User } from "../models";
 import { generateToken } from "../utils/jwt";
 
@@ -25,6 +31,7 @@ const radar = `/api/radar/nearby?latitude=${coords.latitude}&longitude=${coords.
 const previousModeratorIds = process.env.RADAR_EVENT_ADMIN_USER_IDS;
 const legacyEventId = randomUUID();
 const hour = 60 * 60 * 1000;
+const personalPassword = "test-personal-password";
 
 function importData() {
   return {
@@ -62,6 +69,7 @@ function bearer(user: Pick<User, "userId" | "email" | "firstName">) {
 describe("Official and external event moderation", () => {
   let moderator: string;
   let regular: string;
+  let regularUserId: string;
   let unverified: string;
 
   beforeAll(async () => {
@@ -86,10 +94,13 @@ describe("Official and external event moderation", () => {
 
     const modUser = await createUser("moderator@example.org");
     const regularUser = await createUser("regular@example.org");
+    await regularUser.update({ passwordHash: await bcrypt.hash(personalPassword, 4) });
     const unverifiedUser = await createUser("unverified@example.org", false);
     process.env.RADAR_EVENT_ADMIN_USER_IDS = `${modUser.userId}, ${unverifiedUser.userId}`;
     moderator = bearer(modUser);
     regular = bearer(regularUser);
+    regularUserId = regularUser.userId;
+    await Profile.create({ userId: regularUserId });
     unverified = bearer(unverifiedUser);
 
     const now = new Date();
@@ -106,6 +117,11 @@ describe("Official and external event moderation", () => {
     await addEventGeocoding.up(queryInterface, DataTypes);
     await validateEventGeocoding.up(queryInterface);
     await moderationMigration.up(queryInterface);
+    await queryInterface.removeColumn({ tableName: "users", schema }, "account_type");
+    await sequelize.query("ALTER TABLE users ALTER COLUMN password_hash SET NOT NULL");
+    await accountTypeMigration.up(queryInterface);
+    await seedRadar.up(queryInterface);
+    await seedRadar.up(queryInterface);
   }, 30000);
 
   afterAll(async () => {
@@ -138,10 +154,6 @@ describe("Official and external event moderation", () => {
     await request(app).post(`${admin}/${legacyEventId}/approve`)
       .set("Authorization", moderator).send({ sourceVerified: true }).expect(404);
 
-    const owner = await User.findByPk(RADAR_EVENT_OWNER_ID);
-    expect(owner).toMatchObject({ isVerified: false, isVisible: false });
-    await request(app).get(`${events}/${legacyEventId}`).set("Authorization", bearer(owner!)).expect(401);
-
     await request(app).put(`${events}/${legacyEventId}`).set("Authorization", regular)
       .send({ title: "Legacy event", publicationStatus: "cancelled" }).expect(200);
     const { startDate, endDate, location } = importData();
@@ -152,6 +164,60 @@ describe("Official and external event moderation", () => {
     expect((await request(app).get(events).expect(200)).body.rows.map((row: { eventId: string }) => row.eventId))
       .not.toContain(created.body.eventId);
     await request(app).delete(`${events}/${created.body.eventId}`).set("Authorization", regular).expect(204);
+  });
+
+  it("keeps institutional accounts credential-free, out of Radar, and outside social interactions", async () => {
+    const owner = await User.findByPk(RADAR_EVENT_OWNER_ID, { rejectOnEmpty: true });
+    expect(owner).toMatchObject({
+      accountType: "institutional", passwordHash: null, emailVerificationToken: null,
+      isVisible: false, lastLatitude: null, lastLongitude: null, lastSeenAt: null,
+    });
+    expect(await User.count({ where: { email: RADAR_EVENT_OWNER_EMAIL } })).toBe(1);
+    expect(await Subscription.count({ where: { userId: owner.userId } })).toBe(0);
+    expect(await Profile.count({ where: { userId: owner.userId } })).toBe(0);
+    expect(await User.findByPk(regularUserId)).toMatchObject({ accountType: "personal" });
+    await expect(sequelize.query("UPDATE users SET last_latitude = 1 WHERE user_id = $1", {
+      bind: [owner.userId],
+    })).rejects.toThrow();
+
+    await request(app).post("/api/auth/login")
+      .send({ email: "regular@example.org", password: personalPassword }).expect(200);
+    const rejectedLogin = await request(app).post("/api/auth/login")
+      .send({ email: "missing@example.org", password: "test-password" }).expect(400);
+    await request(app).post("/api/auth/login")
+      .send({ email: RADAR_EVENT_OWNER_EMAIL, password: "test-password" })
+      .expect(rejectedLogin.status).expect(rejectedLogin.body);
+    await request(app).post("/api/auth/register").send({
+      email: RADAR_EVENT_OWNER_EMAIL.toUpperCase(), password: "password123", firstName: "Radar", lastName: "Institucional",
+    }).expect(400).expect({ success: false, message: "Email already registered" });
+    await request(app).post("/api/auth/resend-verification")
+      .send({ email: RADAR_EVENT_OWNER_EMAIL }).expect(400).expect({ success: false, message: "User not found" });
+    process.env.RADAR_EVENT_ADMIN_USER_IDS += `,${owner.userId}`;
+    await request(app).get(`${admin}/drafts`).set("Authorization", bearer(owner)).expect(401);
+    await request(app).get(`${events}/${legacyEventId}`).set("Authorization", bearer(owner)).expect(401);
+    await request(app).post("/api/signals/send").set("Authorization", bearer(owner)).send({ note: "Hello" }).expect(401);
+
+    await request(app).get(radar).set("Authorization", regular).expect(200).expect((response) => {
+      expect(response.body.data.users.map(({ userId }: { userId: string }) => userId)).not.toContain(owner.userId);
+    });
+    await request(app).post("/api/connections").set("Authorization", regular)
+      .send({ receiverId: owner.userId }).expect(400).expect({ success: false, message: "Receiver not found" });
+    await request(app).post("/api/messages").set("Authorization", regular)
+      .send({ receiverId: owner.userId, content: "Hello" }).expect(400)
+      .expect({ success: false, message: "Receiver not found" });
+    await request(app).post("/api/profile/views").set("Authorization", regular)
+      .send({ viewedId: owner.userId }).expect(400).expect({ success: false, message: "Viewed user not found" });
+    await expect(createConnection(owner.userId, { receiverId: regularUserId })).rejects.toThrow("Sender not found");
+    await expect(sendMessage(owner.userId, { receiverId: regularUserId, content: "Hello" })).rejects.toThrow("Sender not found");
+    await expect(signalService.createSignal(owner.userId)).rejects.toThrow("User not found");
+
+    await request(app).patch("/api/users").set("Authorization", regular)
+      .send({ firstName: "Personal", accountType: "institutional" }).expect(200);
+    await request(app).patch("/api/profile").set("Authorization", regular)
+      .send({ User: { lastName: "Actualizado", accountType: "institutional" } }).expect(200);
+    expect(await User.findByPk(regularUserId)).toMatchObject({
+      firstName: "Personal", lastName: "Actualizado", accountType: "personal",
+    });
   });
 
   it("deduplicates concurrent imports by case-insensitive source and preserves provenance", async () => {
@@ -266,6 +332,8 @@ describe("Official and external event moderation", () => {
     expect(await Event.findByPk(id)).toMatchObject({ publicationStatus: "cancelled" });
     await request(app).delete(`${publicUrl}/interest`).set("Authorization", regular).expect(204);
 
+    await expect(seedRadar.down(sequelize.getQueryInterface())).rejects
+      .toThrow("Cannot remove the Radar account while it owns events");
     await expect(moderationMigration.down(sequelize.getQueryInterface())).rejects
       .toThrow("Cannot roll back event moderation while imported events exist");
     expect(await Event.findByPk(id)).toMatchObject({ publicationStatus: "cancelled" });

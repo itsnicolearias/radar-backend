@@ -1,5 +1,5 @@
 import { notFound } from "../utils/errors"
-import type { UpdateProfileInput } from "../schemas/profile.schema"
+import { updateProfileSchema, type UpdateProfileInput } from "../schemas/profile.schema"
 import { badData, badRequest } from "@hapi/boom"
 import Profile from "../models/profile.model"
 import User from "../models/user.model"
@@ -14,6 +14,7 @@ export const getProfileByUserId = async (userId: string): Promise<IProfileRespon
         {
           model: User,
           as: "User",
+          where: { accountType: "personal" },
           attributes: ["userId", "firstName", "lastName", "email", "displayName", "lastLatitude", "lastLongitude", "lastSeenAt", "isVerified", "invisibleMode", "isVisible", "birthDate", "createdAt", "updatedAt"],
         },
       ],
@@ -33,32 +34,29 @@ export const getProfileByUserId = async (userId: string): Promise<IProfileRespon
 
 export const updateProfile = async (userId: string, data: UpdateProfileInput) => {
   try {
+    const parsed = updateProfileSchema.parse(data)
     let userInfo;
     let profileInfo;
     const profile = await Profile.findOne({ where: { userId } })
-    const user = await User.findByPk(userId)
+    const user = await User.scope("personal").findByPk(userId)
 
     if (!profile || !user) {
       throw notFound("Profile not found")
     }
 
-    const t = await sequelize.transaction();
-
-    try {   
-      if (data.Profile){
-      await profile.update(data.Profile, { transaction: t })
-      profileInfo = await profile.reload();
-    }
-
-    if (data.User){
-      await user.update(data.User, { transaction: t })
-      userInfo = await user.reload();
-
-    }
-    await t.commit();
+    try {
+      await sequelize.transaction(async (transaction) => {
+        if (parsed.Profile) {
+          await profile.update(parsed.Profile, { transaction })
+          profileInfo = await profile.reload({ transaction })
+        }
+        if (parsed.User) {
+          await user.update(parsed.User, { transaction })
+          userInfo = await user.reload({ transaction })
+        }
+      })
     } catch (error) {
-      await t.rollback();
-      throw badData(error);
+      throw badData(error)
     }
 
     return {

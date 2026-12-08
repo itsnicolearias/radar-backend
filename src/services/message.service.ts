@@ -23,12 +23,12 @@ export const sendMessage = async (senderId: string, data: SendMessageInput): Pro
       throw badRequest("Cannot send message to yourself");
     }
 
-  const sender = await User.findByPk(senderId);
+  const sender = await User.scope("personal").findByPk(senderId);
   if (!sender) {
     throw notFound("Sender not found");
   }
 
-  const receiver = await User.findByPk(data.receiverId);
+  const receiver = await User.scope("personal").findByPk(data.receiverId);
   if (!receiver) {
     throw notFound("Receiver not found");
   }
@@ -42,7 +42,9 @@ export const sendMessage = async (senderId: string, data: SendMessageInput): Pro
       throw badRequest("Your location is not available");
     }
 
-    const signal = await Signal.findByPk(data.signalId);
+    const signal = await Signal.findByPk(data.signalId, {
+      include: [{ model: User, as: "Sender", attributes: [], where: { accountType: "personal" } }],
+    });
     if (!signal) {
       throw notFound("Signal not found");
     }
@@ -148,7 +150,7 @@ export const getRecentConversations = async (
       if (!otherUserId || seen.has(otherUserId)) continue
       seen.add(otherUserId)
 
-      const otherUser = await User.findByPk(otherUserId, {
+      const otherUser = await User.scope("personal").findByPk(otherUserId, {
         attributes: {
           exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName"],
           include: [
@@ -180,6 +182,8 @@ export const getRecentConversations = async (
           },
         ],
       })
+
+      if (!otherUser) continue;
 
       const unreadCount = await Message.count({
         where: {
@@ -238,6 +242,7 @@ export const getMessagesBetweenUsers = async (userId1: string, userId2: string) 
         {
           model: User,
           as: "Sender",
+          where: { accountType: "personal" },
           attributes: {
             exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName"],
             include: [
@@ -268,6 +273,7 @@ export const getMessagesBetweenUsers = async (userId1: string, userId2: string) 
         {
           model: User,
           as: "Receiver",
+          where: { accountType: "personal" },
           attributes: {
             exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName"],
             include: [
@@ -332,6 +338,7 @@ export const markMessagesAsRead = async (userId: string, data: MarkAsReadInput) 
 export const getUnreadMessageCount = async (userId: string) => {
   try {
     const count = await Message.count({
+      include: [{ model: User, as: "Sender", attributes: [], where: { accountType: "personal" } }],
       where: {
         receiverId: userId,
         isRead: false,

@@ -10,7 +10,7 @@ export async function requireEventModerator(req: AuthRequest, _res: Response, ne
     if (!userId || !config.eventAdminUserIds.includes(userId)) {
       throw forbidden("Event moderator access required");
     }
-    const moderator = await User.findByPk(userId, { attributes: ["isVerified"] });
+    const moderator = await User.scope("personal").findByPk(userId, { attributes: ["isVerified"] });
     if (!moderator?.isVerified) {
       throw forbidden("Event moderator access required");
     }

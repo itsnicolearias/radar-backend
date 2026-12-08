@@ -192,7 +192,7 @@ class EventService {
       await sequelize.transaction(async (transaction) => {
         const event = await Event.findByPk(eventId, { transaction, lock: transaction.LOCK.UPDATE });
         assertVisible(event, userId);
-        if (!(await User.findByPk(userId, { attributes: ["userId"], transaction }))) {
+        if (!(await User.scope("personal").findByPk(userId, { attributes: ["userId"], transaction }))) {
           throw notFound("User not found");
         }
         await EventInterest.create({ eventId, userId }, { transaction });

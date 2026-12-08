@@ -20,6 +20,7 @@ export const getNearbyUsers = async (
   const nearbyUsers = await User.findAll({
     where: {
       userId: { [Op.ne]: userId },
+      accountType: "personal",
       isVerified: true,
       isVisible: true,
       invisibleMode: false,

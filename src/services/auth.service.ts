@@ -1,4 +1,4 @@
-import { RADAR_EVENT_OWNER_ID } from "../constants/event.constants"
+import { RADAR_EVENT_OWNER_EMAIL } from "../constants/account.constants"
 import bcrypt from "bcrypt"
 import crypto from "crypto"
 import { generateToken } from "../utils/jwt"
@@ -20,6 +20,9 @@ export interface AuthResponse {
 
 export const registerUser = async (data: RegisterUserInput): Promise<AuthResponse> => {
   try {
+    if (data.email.trim().toLowerCase() === RADAR_EVENT_OWNER_EMAIL) {
+      throw conflict("Email already registered")
+    }
     const existingUser = await User.findOne({ where: { email: data.email } })
 
     if (existingUser) {
@@ -94,7 +97,7 @@ export const registerUser = async (data: RegisterUserInput): Promise<AuthRespons
 
 export const resendVerificationEmail = async (email: string): Promise<IResendVerificationEmailResponse> => {
   try {
-    const user = await User.findOne({ where: { email } });
+    const user = await User.scope("personal").findOne({ where: { email } });
 
     if (!user) {
       throw notFound('User not found');
@@ -132,9 +135,9 @@ export const resendVerificationEmail = async (email: string): Promise<IResendVer
 
 export const loginUser = async (data: LoginUserInput): Promise<AuthResponse> => {
   try {
-    const user = await User.findOne({ where: { email: data.email }, include: "Profile" })
+    const user = await User.scope("personal").findOne({ where: { email: data.email }, include: "Profile" })
 
-    if (!user || user.userId === RADAR_EVENT_OWNER_ID) {
+    if (!user?.passwordHash) {
       throw unauthorized("Invalid email or password")
     }
 
@@ -176,7 +179,7 @@ export const verifyEmail = async (token: string): Promise<IVerifyEmailResponse> 
   try {
     const hashedToken = crypto.createHash("sha256").update(token).digest("hex");
 
-    const user = await User.findOne({ where: { emailVerificationToken: hashedToken }, include: "Profile" })
+    const user = await User.scope("personal").findOne({ where: { emailVerificationToken: hashedToken }, include: "Profile" })
 
     if (!user || !user.Profile) {
       throw notFound("Invalid or expired verification token")

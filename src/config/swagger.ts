@@ -49,6 +49,11 @@ const options: swaggerJsdoc.Options = {
               type: "string",
               format: "uuid",
             },
+            accountType: {
+              type: "string",
+              enum: ["personal", "institutional"],
+              readOnly: true,
+            },
             firstName: {
               type: "string",
             },

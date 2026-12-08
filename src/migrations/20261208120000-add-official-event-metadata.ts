@@ -1,5 +1,6 @@
 import { DataTypes, QueryInterface, QueryTypes } from "sequelize";
-import { EVENT_PUBLICATION_STATUSES, EVENT_SOURCE_TYPES, RADAR_EVENT_OWNER_ID } from "../constants/event.constants";
+import { RADAR_EVENT_OWNER_ID } from "../constants/account.constants";
+import { EVENT_PUBLICATION_STATUSES, EVENT_SOURCE_TYPES } from "../constants/event.constants";
 
 const columns = {
   source_type: { type: DataTypes.STRING(10), allowNull: false, defaultValue: "user" },
@@ -26,22 +27,6 @@ export default {
         "SELECT current_schema() AS schema", { type: QueryTypes.SELECT, transaction },
       );
       const events = { tableName: "events", schema };
-      const users = { tableName: "users", schema };
-      const now = new Date();
-      await queryInterface.bulkInsert(users, [{
-        user_id: RADAR_EVENT_OWNER_ID,
-        first_name: "Radar",
-        last_name: "Institucional",
-        display_name: "Radar",
-        email: "event-owner@radar.invalid",
-        password_hash: "disabled",
-        is_verified: false,
-        is_visible: false,
-        invisible_mode: true,
-        created_at: now,
-        updated_at: now,
-      }], { transaction });
-
       for (const [name, definition] of Object.entries(columns)) {
         await queryInterface.addColumn(events, name, definition, { transaction });
       }
@@ -101,7 +86,6 @@ export default {
         "SELECT current_schema() AS schema", { type: QueryTypes.SELECT, transaction },
       );
       const events = { tableName: "events", schema };
-      const users = { tableName: "users", schema };
       await sequelize.query("LOCK TABLE events IN ACCESS EXCLUSIVE MODE", { transaction });
       const [imports] = await sequelize.query(
         "SELECT 1 FROM events WHERE source_type <> 'user' LIMIT 1", { transaction },
@@ -124,7 +108,6 @@ export default {
       for (const name of Object.keys(columns)) {
         await queryInterface.removeColumn(events, name, { transaction });
       }
-      await queryInterface.bulkDelete(users, { user_id: RADAR_EVENT_OWNER_ID }, { transaction });
     });
   },
 };

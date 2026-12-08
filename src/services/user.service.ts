@@ -8,7 +8,7 @@ import type {
 
 export const getUserById = async (userId: string): Promise<IUserResponse> => {
   try {
-    const user = await User.findByPk(userId, {
+    const user = await User.scope("personal").findByPk(userId, {
       include: [
         {
           model: Profile,
@@ -30,7 +30,7 @@ export const getUserById = async (userId: string): Promise<IUserResponse> => {
 
 export const updateUserLocation = async (userId: string, data: UpdateLocationInput) => {
   try {
-    const user = await User.findByPk(userId)
+    const user = await User.scope("personal").findByPk(userId)
 
     if (!user) {
       throw notFound("User not found")
@@ -55,7 +55,7 @@ export const updateUserLocation = async (userId: string, data: UpdateLocationInp
 
 export const updateUser = async (userId: string, data: UpdateUserInput) => {
   try {
-    const user = await User.findByPk(userId)
+    const user = await User.scope("personal").findByPk(userId)
 
     if (!user) {
       throw notFound("User not found")
@@ -66,7 +66,9 @@ export const updateUser = async (userId: string, data: UpdateUserInput) => {
       updateData.birthDate = new Date(data.birthDate);
     }
 
-    await user.update(updateData)
+    await user.update(updateData, {
+      fields: ["firstName", "lastName", "displayName", "birthDate", "invisibleMode"],
+    })
 
     if (user.isVerified && user.displayName && !user.isVisible) {
       await user.update({ isVisible: true })
@@ -89,7 +91,7 @@ export const updateUser = async (userId: string, data: UpdateUserInput) => {
 
 export const toggleVisibility = async (userId: string, data: ToggleVisibilityInput) => {
   try {
-    const user = await User.findByPk(userId)
+    const user = await User.scope("personal").findByPk(userId)
 
     if (!user) {
       throw notFound("User not found")
