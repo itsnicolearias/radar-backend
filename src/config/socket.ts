@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Server as SocketIOServer } from "socket.io"
 import type { Server as HTTPServer } from "http"
-import { verifyToken } from "../utils/jwt"
+import { verifyPersonalToken } from "../middlewares/auth.middleware"
 import { User } from "../models"
 import logger from "../utils/logger"
 import { getNearbyAll } from "../services/radar.service"
@@ -33,7 +33,7 @@ export const initializeSocket = (httpServer: HTTPServer): SocketIOServer => {
     },
   })
 
-  io.use((socket: any, next) => {
+  io.use(async (socket: any, next) => {
     try {
       const token = socket.handshake.auth.token
 
@@ -41,7 +41,7 @@ export const initializeSocket = (httpServer: HTTPServer): SocketIOServer => {
         return next(new Error("Authentication error: No token provided"))
       }
 
-      const decoded = verifyToken(token)
+      const decoded = await verifyPersonalToken(token)
       socket.user = decoded
       next()
     } catch {
@@ -61,7 +61,7 @@ export const initializeSocket = (httpServer: HTTPServer): SocketIOServer => {
       try {
         logger.debug(`Location update from ${userId}`, data)
 
-        const user = await User.findByPk(userId)
+        const user = await User.scope("personal").findByPk(userId)
         if (user) {
           await user.update({
             lastLatitude: data.latitude,
@@ -87,7 +87,7 @@ export const initializeSocket = (httpServer: HTTPServer): SocketIOServer => {
       try {
         logger.debug(`Visibility toggle from ${userId}`, data)
 
-        const user = await User.findByPk(userId)
+        const user = await User.scope("personal").findByPk(userId)
         if (user) {
           await user.update({ isVisible: data.isVisible })
 

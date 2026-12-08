@@ -14,6 +14,7 @@ import { venueNameSchema } from "./place.schema";
  *           type: string
  *           format: uuid
  *         userId:
+ *           description: Technical owner for imports. See organizerName for the actual organizer.
  *           type: string
  *           format: uuid
  *         title:
@@ -74,6 +75,41 @@ import { venueNameSchema } from "./place.schema";
  *         category:
  *           type: string
  *           nullable: true
+ *         sourceType:
+ *           type: string
+ *           enum: [user, official, external]
+ *         sourceName:
+ *           type: string
+ *           nullable: true
+ *         sourceUrl:
+ *           type: string
+ *           format: uri
+ *           nullable: true
+ *         externalId:
+ *           type: string
+ *           nullable: true
+ *         organizerName:
+ *           type: string
+ *           nullable: true
+ *         publicationStatus:
+ *           type: string
+ *           enum: [draft, published, cancelled, rejected]
+ *         imageUrl:
+ *           type: string
+ *           format: uri
+ *           nullable: true
+ *         lastVerifiedAt:
+ *           type: string
+ *           format: date-time
+ *           nullable: true
+ *         ticketUrl:
+ *           type: string
+ *           format: uri
+ *           nullable: true
+ *         currency:
+ *           type: string
+ *           nullable: true
+ *           example: ARS
  *         createdAt:
  *           type: string
  *           format: date-time

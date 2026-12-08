@@ -1,5 +1,6 @@
 import { DataTypes, Model, BelongsToGetAssociationMixin, BelongsToManyGetAssociationsMixin } from "sequelize"
 import sequelize from "../config/sequelize"
+import { EVENT_PUBLICATION_STATUSES, EVENT_SOURCE_TYPES } from "../constants/event.constants"
 import { decimalToNumber } from "../utils/decimal"
 import type User from "./user.model"
 
@@ -29,6 +30,16 @@ class Event extends Model<EventAttributes, EventCreationAttributes> implements E
   declare maxAttendees: number | null
   declare price: number | null
   declare category: string | null
+  declare sourceType: EventAttributes["sourceType"]
+  declare sourceName: string | null
+  declare sourceUrl: string | null
+  declare externalId: string | null
+  declare organizerName: string | null
+  declare publicationStatus: EventAttributes["publicationStatus"]
+  declare imageUrl: string | null
+  declare lastVerifiedAt: Date | null
+  declare ticketUrl: string | null
+  declare currency: string | null
 
   public readonly createdAt!: Date
   public readonly updatedAt!: Date
@@ -122,6 +133,51 @@ Event.init(
     category: {
       type: DataTypes.STRING,
       allowNull: true,
+    },
+    sourceType: {
+      type: DataTypes.STRING(10),
+      validate: { isIn: [[...EVENT_SOURCE_TYPES]] },
+      field: "source_type",
+      allowNull: false,
+      defaultValue: "user",
+    },
+    sourceName: {
+      type: DataTypes.STRING(150),
+      field: "source_name",
+    },
+    sourceUrl: {
+      type: DataTypes.TEXT,
+      field: "source_url",
+    },
+    externalId: {
+      type: DataTypes.STRING(255),
+      field: "external_id",
+    },
+    organizerName: {
+      type: DataTypes.STRING(150),
+      field: "organizer_name",
+    },
+    publicationStatus: {
+      type: DataTypes.STRING(10),
+      validate: { isIn: [[...EVENT_PUBLICATION_STATUSES]] },
+      field: "publication_status",
+      allowNull: false,
+      defaultValue: "published",
+    },
+    imageUrl: {
+      type: DataTypes.TEXT,
+      field: "image_url",
+    },
+    lastVerifiedAt: {
+      type: DataTypes.DATE,
+      field: "last_verified_at",
+    },
+    ticketUrl: {
+      type: DataTypes.TEXT,
+      field: "ticket_url",
+    },
+    currency: {
+      type: DataTypes.STRING(3),
     },
   },
   {

@@ -1,0 +1,341 @@
+import { randomUUID } from "node:crypto";
+import type { Client } from "pg";
+import bcrypt from "bcrypt";
+import { DataTypes, type QueryInterface } from "sequelize";
+import request from "supertest";
+import app from "../app";
+import { RADAR_EVENT_OWNER_EMAIL, RADAR_EVENT_OWNER_ID } from "../constants/account.constants";
+import addEventGeocoding from "../migrations/20261207122000-add-event-geocoding";
+import validateEventGeocoding from "../migrations/20261207123000-validate-event-geocoding";
+import moderationMigration from "../migrations/20261208120000-add-official-event-metadata";
+import accountTypeMigration from "../migrations/20261208121000-add-user-account-type";
+import seedRadar from "../seeders/20261208121500-create-radar-institutional-account";
+import { createConnection } from "../services/connection.service";
+import { sendMessage } from "../services/message.service";
+import signalService from "../services/signal.service";
+import { Event, EventInterest, Profile, sequelize, Signal, Subscription, SubscriptionPlan, User } from "../models";
+import { generateToken } from "../utils/jwt";
+
+type Migration = { up: (_queryInterface: QueryInterface) => Promise<void> };
+
+const baseEventMigrations = [
+  jest.requireActual<Migration>("../migrations/20251031033621-create-events-table"),
+  jest.requireActual<Migration>("../migrations/20251031033632-create-event-interests-table"),
+];
+
+const schema = `imported_events_${randomUUID().replace(/-/g, "")}`;
+const admin = "/api/admin/events";
+const events = "/api/events";
+const coords = { latitude: -34.6037, longitude: -58.3816 };
+const radar = `/api/radar/nearby?latitude=${coords.latitude}&longitude=${coords.longitude}&radius=1000`;
+const previousModeratorIds = process.env.RADAR_EVENT_ADMIN_USER_IDS;
+const legacyEventId = randomUUID();
+const hour = 60 * 60 * 1000;
+const personalPassword = "test-personal-password";
+
+function importData() {
+  return {
+    sourceType: "official",
+    sourceName: "Agenda cultural",
+    sourceUrl: "https://example.org/eventos/cine?edicion=1",
+    externalId: randomUUID(),
+    organizerName: "Centro Cultural",
+    title: "Ciné al aire libre",
+    location: "Plaza, Central",
+    startDate: new Date(Date.now() + hour).toISOString(),
+    endDate: new Date(Date.now() + 3 * hour).toISOString(),
+    ...coords,
+  };
+}
+
+async function createUser(email: string, isVerified = true) {
+  return User.create({
+    firstName: "Radar",
+    lastName: "Pruebas",
+    email,
+    passwordHash: "unused-in-event-tests",
+    isVerified,
+    isVisible: false,
+    invisibleMode: false,
+    lastLatitude: coords.latitude,
+    lastLongitude: coords.longitude,
+  });
+}
+
+function bearer(user: Pick<User, "userId" | "email" | "firstName">) {
+  return `Bearer ${generateToken({ userId: user.userId, email: user.email, firstName: user.firstName })}`;
+}
+
+describe("Official and external event moderation", () => {
+  let moderator: string;
+  let regular: string;
+  let regularUserId: string;
+  let unverified: string;
+
+  beforeAll(async () => {
+    sequelize.addHook("afterConnect", async (client: Client) => {
+      await client.query(`SET search_path TO "${schema}", public`);
+    });
+    await sequelize.query("CREATE EXTENSION IF NOT EXISTS postgis WITH SCHEMA public");
+    await sequelize.query(`CREATE SCHEMA "${schema}"`);
+    await User.schema(schema).sync();
+    await Profile.schema(schema).sync();
+    await SubscriptionPlan.schema(schema).sync();
+    await Subscription.schema(schema).sync();
+    await Signal.schema(schema).sync();
+    const queryInterface = sequelize.getQueryInterface();
+    for (const migration of baseEventMigrations) {
+      await migration.up(queryInterface);
+    }
+
+    await queryInterface.addColumn({ tableName: "events", schema }, "category", {
+      type: DataTypes.STRING,
+    });
+
+    const modUser = await createUser("moderator@example.org");
+    const regularUser = await createUser("regular@example.org");
+    await regularUser.update({ passwordHash: await bcrypt.hash(personalPassword, 4) });
+    const unverifiedUser = await createUser("unverified@example.org", false);
+    process.env.RADAR_EVENT_ADMIN_USER_IDS = `${modUser.userId}, ${unverifiedUser.userId}`;
+    moderator = bearer(modUser);
+    regular = bearer(regularUser);
+    regularUserId = regularUser.userId;
+    await Profile.create({ userId: regularUserId });
+    unverified = bearer(unverifiedUser);
+
+    const now = new Date();
+    await queryInterface.bulkInsert("events", [{
+      event_id: legacyEventId,
+      user_id: regularUser.userId,
+      start_date: new Date(Date.now() - 2 * hour),
+      title: "Legacy event",
+      created_at: now,
+      updated_at: now,
+    }]);
+
+    await jest.requireActual<Migration>("../migrations/20261207121000-guard-event-writes").up(queryInterface);
+    await addEventGeocoding.up(queryInterface, DataTypes);
+    await validateEventGeocoding.up(queryInterface);
+    await moderationMigration.up(queryInterface);
+    await queryInterface.removeColumn({ tableName: "users", schema }, "account_type");
+    await sequelize.query("ALTER TABLE users ALTER COLUMN password_hash SET NOT NULL");
+    await accountTypeMigration.up(queryInterface);
+    await seedRadar.up(queryInterface);
+    await seedRadar.up(queryInterface);
+  }, 30000);
+
+  afterAll(async () => {
+    if (previousModeratorIds === undefined) {
+      delete process.env.RADAR_EVENT_ADMIN_USER_IDS;
+    } else {
+      process.env.RADAR_EVENT_ADMIN_USER_IDS = previousModeratorIds;
+    }
+    try {
+      await sequelize.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+    } finally {
+      await sequelize.close();
+    }
+  });
+
+  async function importDraft(data: Record<string, unknown> = importData()) {
+    const response = await request(app).post(`${admin}/import`)
+      .set("Authorization", moderator).send(data);
+    expect(response.status).toBe(201);
+    return response.body.event.eventId as string;
+  }
+
+  it("backfills legacy events and protects all administrative operations", async () => {
+    const legacy = await request(app).get(`${events}/${legacyEventId}`).set("Authorization", regular);
+    expect(legacy.body).toMatchObject({ sourceType: "user", publicationStatus: "published" });
+
+    await request(app).get(`${admin}/drafts`).expect(401);
+    await request(app).get(`${admin}/drafts`).set("Authorization", unverified).expect(403);
+    await request(app).post(`${admin}/import`).set("Authorization", regular).send(importData()).expect(403);
+    await request(app).post(`${admin}/${legacyEventId}/approve`)
+      .set("Authorization", moderator).send({ sourceVerified: true }).expect(404);
+
+    await request(app).put(`${events}/${legacyEventId}`).set("Authorization", regular)
+      .send({ title: "Legacy event", publicationStatus: "cancelled" }).expect(200);
+    const { startDate, endDate, location } = importData();
+    const created = await request(app).post(events).set("Authorization", regular)
+      .send({ title: "Community", startDate, endDate, location, ...coords, isPublic: false, sourceType: "official" })
+      .expect(201);
+    expect(created.body).toMatchObject({ sourceType: "user", publicationStatus: "published", isPublic: false });
+    expect((await request(app).get(events).expect(200)).body.rows.map((row: { eventId: string }) => row.eventId))
+      .not.toContain(created.body.eventId);
+    await request(app).delete(`${events}/${created.body.eventId}`).set("Authorization", regular).expect(204);
+  });
+
+  it("keeps institutional accounts credential-free, out of Radar, and outside social interactions", async () => {
+    const owner = await User.findByPk(RADAR_EVENT_OWNER_ID, { rejectOnEmpty: true });
+    expect(owner).toMatchObject({
+      accountType: "institutional", passwordHash: null, emailVerificationToken: null,
+      isVisible: false, lastLatitude: null, lastLongitude: null, lastSeenAt: null,
+    });
+    expect(await User.count({ where: { email: RADAR_EVENT_OWNER_EMAIL } })).toBe(1);
+    expect(await Subscription.count({ where: { userId: owner.userId } })).toBe(0);
+    expect(await Profile.count({ where: { userId: owner.userId } })).toBe(0);
+    expect(await User.findByPk(regularUserId)).toMatchObject({ accountType: "personal" });
+    await expect(sequelize.query("UPDATE users SET last_latitude = 1 WHERE user_id = $1", {
+      bind: [owner.userId],
+    })).rejects.toThrow();
+
+    await request(app).post("/api/auth/login")
+      .send({ email: "regular@example.org", password: personalPassword }).expect(200);
+    const rejectedLogin = await request(app).post("/api/auth/login")
+      .send({ email: "missing@example.org", password: "test-password" }).expect(400);
+    await request(app).post("/api/auth/login")
+      .send({ email: RADAR_EVENT_OWNER_EMAIL, password: "test-password" })
+      .expect(rejectedLogin.status).expect(rejectedLogin.body);
+    await request(app).post("/api/auth/register").send({
+      email: RADAR_EVENT_OWNER_EMAIL.toUpperCase(), password: "password123", firstName: "Radar", lastName: "Institucional",
+    }).expect(400).expect({ success: false, message: "Email already registered" });
+    await request(app).post("/api/auth/resend-verification")
+      .send({ email: RADAR_EVENT_OWNER_EMAIL }).expect(400).expect({ success: false, message: "User not found" });
+    process.env.RADAR_EVENT_ADMIN_USER_IDS += `,${owner.userId}`;
+    await request(app).get(`${admin}/drafts`).set("Authorization", bearer(owner)).expect(401);
+    await request(app).get(`${events}/${legacyEventId}`).set("Authorization", bearer(owner)).expect(401);
+    await request(app).post("/api/signals/send").set("Authorization", bearer(owner)).send({ note: "Hello" }).expect(401);
+
+    await request(app).get(radar).set("Authorization", regular).expect(200).expect((response) => {
+      expect(response.body.data.users.map(({ userId }: { userId: string }) => userId)).not.toContain(owner.userId);
+    });
+    await request(app).post("/api/connections").set("Authorization", regular)
+      .send({ receiverId: owner.userId }).expect(400).expect({ success: false, message: "Receiver not found" });
+    await request(app).post("/api/messages").set("Authorization", regular)
+      .send({ receiverId: owner.userId, content: "Hello" }).expect(400)
+      .expect({ success: false, message: "Receiver not found" });
+    await request(app).post("/api/profile/views").set("Authorization", regular)
+      .send({ viewedId: owner.userId }).expect(400).expect({ success: false, message: "Viewed user not found" });
+    await expect(createConnection(owner.userId, { receiverId: regularUserId })).rejects.toThrow("Sender not found");
+    await expect(sendMessage(owner.userId, { receiverId: regularUserId, content: "Hello" })).rejects.toThrow("Sender not found");
+    await expect(signalService.createSignal(owner.userId)).rejects.toThrow("User not found");
+
+    await request(app).patch("/api/users").set("Authorization", regular)
+      .send({ firstName: "Personal", accountType: "institutional" }).expect(200);
+    await request(app).patch("/api/profile").set("Authorization", regular)
+      .send({ User: { lastName: "Actualizado", accountType: "institutional" } }).expect(200);
+    expect(await User.findByPk(regularUserId)).toMatchObject({
+      firstName: "Personal", lastName: "Actualizado", accountType: "personal",
+    });
+  });
+
+  it("deduplicates concurrent imports by case-insensitive source and preserves provenance", async () => {
+    const data = importData();
+    const [first, second] = await Promise.all([
+      request(app).post(`${admin}/import`).set("Authorization", moderator).send(data),
+      request(app).post(`${admin}/import`).set("Authorization", moderator)
+        .send({ ...data, sourceName: "  AGENDA CULTURAL  " }),
+    ]);
+    expect([first.status, second.status].sort()).toEqual([200, 201]);
+    expect(first.body.event.eventId).toBe(second.body.event.eventId);
+    expect(first.body.event).toMatchObject({
+      userId: RADAR_EVENT_OWNER_ID,
+      organizerName: data.organizerName,
+      sourceUrl: data.sourceUrl,
+      publicationStatus: "draft",
+    });
+    expect(await Event.count({ where: { externalId: data.externalId } })).toBe(1);
+    await request(app).post(`${admin}/${first.body.event.eventId}/reject`)
+      .set("Authorization", moderator).expect(200);
+    const retried = await request(app).post(`${admin}/import`)
+      .set("Authorization", moderator).send(data).expect(200);
+    expect(retried.body.event.publicationStatus).toBe("rejected");
+    await request(app).get(`${events}/${first.body.event.eventId}`).set("Authorization", regular).expect(404);
+  });
+
+  it("requires human verification, duplicate review and image reuse permission", async () => {
+    const data = { ...importData(), title: "Música en vivo", imageUrl: "https://example.org/photo.jpg" };
+    const id = await importDraft(data);
+    const matching = await importDraft({
+      ...data,
+      title: "  MUSICA en vivo ",
+      location: "Plaza central",
+      sourceName: "Otro medio",
+      sourceType: "external",
+    });
+    const approval = `${admin}/${id}/approve`;
+
+    const drafts = await request(app).get(`${admin}/drafts`).set("Authorization", moderator).expect(200);
+    const draft = drafts.body.rows.find((row: { event: { eventId: string } }) => row.event.eventId === id);
+    expect(draft.possibleDuplicates).toEqual([expect.objectContaining({ eventId: matching })]);
+
+    await request(app).post(approval).set("Authorization", moderator).send({}).expect(400);
+    await request(app).post(approval).set("Authorization", moderator).send({ sourceVerified: true }).expect(400);
+    await request(app).post(approval).set("Authorization", moderator)
+      .send({ sourceVerified: true, imageReuseAuthorized: true }).expect(409);
+    const published = await request(app).post(approval).set("Authorization", moderator)
+      .send({ sourceVerified: true, imageReuseAuthorized: true, reviewedDuplicateIds: [matching] }).expect(200);
+    expect(published.body).toMatchObject({ publicationStatus: "published", lastVerifiedAt: expect.any(String) });
+
+    await request(app).patch(`${admin}/${id}`).set("Authorization", moderator)
+      .send({ imageUrl: null }).expect(200);
+    const revised = await Event.findByPk(id);
+    expect(revised).toMatchObject({ publicationStatus: "draft", imageUrl: null, lastVerifiedAt: null });
+
+    await request(app).post(`${admin}/${matching}/reject`).set("Authorization", moderator).expect(200);
+    await request(app).post(approval).set("Authorization", moderator).send({ sourceVerified: true }).expect(200);
+  });
+
+  it("filters public routes and Radar by status, date and location while retaining interests", async () => {
+    const data = { ...importData(), title: "Feria gastronómica" };
+    const id = await importDraft({ ...data, endDate: undefined });
+    const publicUrl = `${events}/${id}`;
+    const approval = `${admin}/${id}/approve`;
+
+    const eventIdsInRadar = async (url = radar) => {
+      const response = await request(app).get(url).set("Authorization", regular).expect(200);
+      return response.body.data.events.map((event: { eventId: string }) => event.eventId);
+    };
+    expect(await eventIdsInRadar()).not.toContain(id);
+    await request(app).get(publicUrl).set("Authorization", regular).expect(404);
+    await request(app).post(`${publicUrl}/interest`).set("Authorization", regular).expect(404);
+
+    await request(app).patch(`${admin}/${id}`).set("Authorization", moderator)
+      .send({ endDate: data.startDate }).expect(200);
+    await request(app).post(approval).set("Authorization", moderator).send({ sourceVerified: true }).expect(400);
+    await request(app).patch(`${admin}/${id}`).set("Authorization", moderator)
+      .send({ endDate: data.endDate }).expect(200);
+    await request(app).post(approval).set("Authorization", moderator).send({ sourceVerified: true }).expect(200);
+    const expired = await importDraft({
+      ...importData(),
+      startDate: new Date(Date.now() - 2 * hour).toISOString(),
+      endDate: new Date(Date.now() - hour).toISOString(),
+    });
+    await request(app).post(`${admin}/${expired}/approve`)
+      .set("Authorization", moderator).send({ sourceVerified: true }).expect(200);
+
+    const nearby = await eventIdsInRadar();
+    expect(nearby).toContain(id);
+    expect(nearby).not.toContain(expired);
+    expect(await eventIdsInRadar("/api/radar/nearby?latitude=0&longitude=0&radius=1000")).not.toContain(id);
+    const visible = await request(app).get(publicUrl).set("Authorization", regular).expect(200);
+    expect(visible.body).toMatchObject({
+      userId: RADAR_EVENT_OWNER_ID,
+      organizerName: data.organizerName,
+      Organizer: null,
+    });
+    await request(app).put(publicUrl).set("Authorization", moderator).send({ title: "Altered" }).expect(404);
+    await request(app).delete(publicUrl).set("Authorization", regular).expect(404);
+
+    await request(app).post(`${publicUrl}/interest`).set("Authorization", regular).expect(204);
+    const interest = await request(app).get(`${publicUrl}/interest`).set("Authorization", regular).expect(200);
+    expect(interest.body.InterestedUsers).toHaveLength(1);
+    await request(app).post(`${admin}/${id}/cancel`).set("Authorization", moderator).expect(200);
+    expect(await eventIdsInRadar()).not.toContain(id);
+    expect((await request(app).get(events).expect(200)).body.rows.map((row: { eventId: string }) => row.eventId))
+      .not.toContain(id);
+    expect((await request(app).get(`${events}?all=true`).expect(200)).body.map((row: { eventId: string }) => row.eventId))
+      .not.toContain(id);
+    await request(app).get(`${publicUrl}/interest`).set("Authorization", regular).expect(404);
+    expect(await EventInterest.count({ where: { eventId: id } })).toBe(1);
+    expect(await Event.findByPk(id)).toMatchObject({ publicationStatus: "cancelled" });
+    await request(app).delete(`${publicUrl}/interest`).set("Authorization", regular).expect(204);
+
+    await expect(seedRadar.down(sequelize.getQueryInterface())).rejects
+      .toThrow("Cannot remove the Radar account while it owns events");
+    await expect(moderationMigration.down(sequelize.getQueryInterface())).rejects
+      .toThrow("Cannot roll back event moderation while imported events exist");
+    expect(await Event.findByPk(id)).toMatchObject({ publicationStatus: "cancelled" });
+  });
+});

@@ -1,8 +1,10 @@
+import type { AccountType } from "../constants/account.constants"
 import { Profile } from "../models"
 import { IProfileResponse } from "./profile.interface"
 
 export interface IUserResponse {
   userId: string
+  accountType: AccountType
   firstName: string
   lastName: string
   email: string
@@ -47,7 +49,8 @@ export interface UserAttributes {
   firstName: string;
   lastName: string;
   email: string;
-  passwordHash: string;
+  accountType: AccountType;
+  passwordHash: string | null;
   displayName?: string | null;
   birthDate?: Date | null;
   isVerified: boolean;
@@ -62,4 +65,6 @@ export interface UserAttributes {
   Profile?: Profile;
 }
 
-export interface UserCreationAttributes extends Omit<UserAttributes, 'userId'>, Record<string, unknown> {}
+export interface UserCreationAttributes extends Omit<UserAttributes, 'userId' | 'accountType'>, Record<string, unknown> {
+  accountType?: AccountType;
+}
