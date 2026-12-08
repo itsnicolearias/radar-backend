@@ -2,6 +2,9 @@ import path from "node:path"
 import swaggerJsdoc from "swagger-jsdoc"
 import { config } from "./config"
 
+// swagger-jsdoc uses glob patterns, which require forward slashes on Windows.
+const annotationRoot = path.resolve(__dirname, "..").replace(/\\/g, "/")
+
 const options: swaggerJsdoc.Options = {
   definition: {
     openapi: "3.0.0",
@@ -217,7 +220,7 @@ const options: swaggerJsdoc.Options = {
       },
     ],
   },
-  apis: [path.resolve(__dirname, "../routes/*.{ts,js}"), path.resolve(__dirname, "../schemas/*.{ts,js}")],
+  apis: [`${annotationRoot}/routes/*.{ts,js}`, `${annotationRoot}/schemas/*.{ts,js}`],
 }
 
 export const swaggerSpec = swaggerJsdoc(options)
