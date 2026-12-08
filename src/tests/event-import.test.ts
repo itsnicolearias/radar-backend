@@ -1,0 +1,111 @@
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
+import type { EventSourceAdapter, SourceEvent } from "../interfaces/event-source-adapter.interface"
+import { agendaAdapter, agendaListing, parseAgendaDetail } from "../services/event-import/agenda.adapter"
+import { capitalCulturalAdapter, cultureHome } from "../services/event-import/capital-cultural.adapter"
+import { Draft, ImportStore, importEvents, normalizeEvent } from "../services/event-import/event-import.service"
+import { createMunicipalReader, ReadSource } from "../services/event-import/source-http"
+
+const fairUrl = new URL("/evento/feria/", agendaListing).href
+const exhibitionUrl = new URL("/evento/muestra/", agendaListing).href
+const venueUrl = new URL("museos-y-salas/museo/", cultureHome).href
+const proposalUrl = venueUrl + "#ccp-propuesta-32517"
+const apiUrl = new URL("wp-json/wp/v2/cc_propuesta/32517", cultureHome).href
+const fixture = (file: string) => readFileSync(join(__dirname, "fixtures", "event-import", file), "utf8")
+const fair = () => parseAgendaDetail(fixture("agenda-fair.html"), fairUrl)!
+const card = (url: string) => `<div class="em-event em-item" data-href="${url}"></div>`
+
+function source(pages: Record<string, string>): ReadSource {
+  return async (url) => ({
+    status: url in pages ? 200 : 404,
+    body: pages[url] ?? "",
+  })
+}
+
+it("prioritizes JSON-LD and reads missing fields from the municipal detail", () => {
+  const event = fair()
+  expect(event).toMatchObject({ externalId: "1601", category: "Feria", price: "Gratuito" })
+  expect(normalizeEvent(event)).toMatchObject({
+    startsAt: "2026-12-08T19:00:00Z", endsAt: "2026-12-09T00:00:00Z", missingFields: ["organizer"],
+  })
+})
+
+it("preserves a continuous interval and sends daily hours for review", () => {
+  const event = { ...fair(), start: "2026-12-08T20:00", end: "2026-12-10T09:00" }
+  expect(normalizeEvent({ ...event, timing: "continuous" })).toMatchObject({
+    startsAt: "2026-12-08T23:00:00Z", endsAt: "2026-12-10T12:00:00Z",
+  })
+  expect(normalizeEvent(event)).toMatchObject({ startsAt: null, issues: ["multiday_schedule_requires_review"] })
+  const exhibition = parseAgendaDetail(fixture("agenda-exhibition.html"), exhibitionUrl)!
+  expect(exhibition).toMatchObject({ timing: "separate_sessions", start: "2026-10-23T09:00" })
+  expect(normalizeEvent(exhibition)).toMatchObject({ startsAt: null, endsAt: null, issues: ["separate_sessions"] })
+})
+
+it("flags invalid dates instead of filling in a time or storing an inverted interval", () => {
+  expect(normalizeEvent({ ...fair(), start: "2026-02-30T10:00", end: undefined })).toMatchObject({
+    startsAt: null, endsAt: null, issues: ["start_time_missing_or_invalid"],
+  })
+  expect(normalizeEvent({ ...fair(), start: "2026-12-08T10:00", end: "2026-12-08T09:00" })).toMatchObject({
+    startsAt: "2026-12-08T13:00:00Z", endsAt: null, issues: ["end_before_start"],
+  })
+})
+
+it("reads paginated Agenda cards, matches Capital Cultural referrals, and retains cultural program dates", async () => {
+  const page2 = agendaListing + "?pno=2"
+  const read = source({
+    [agendaListing]: card(fairUrl) + card(fairUrl) + `<div class="em-pagination"><a class="next page-numbers" href="${page2}">2</a></div>`,
+    [page2]: card(new URL("/evento/borrado/", agendaListing).href),
+    [fairUrl]: fixture("agenda-fair.html"),
+    [cultureHome]: `<section id="agenda"><a class="cci-card" href="${fairUrl}"></a><a class="cci-card" href="${proposalUrl}"></a></section>`,
+    [venueUrl]: fixture("culture-venue.html"),
+    [apiUrl]: fixture("culture-proposal.json"),
+  })
+  const report = await importEvents([agendaAdapter(read, 3), capitalCulturalAdapter(read)])
+  expect(report.totals).toEqual({ found: 4, new: 2, duplicates: 1, updated: 0, rejected: 1 })
+  expect(report.previews[1]).toMatchObject({
+    reviewStatus: "pending", startsAt: null, issues: ["separate_sessions", "geocoding_skipped"],
+    event: { start: "2026-10-23", end: "2027-02-07", address: "Piedras 7352, barrio Guadalupe" },
+  })
+})
+
+it("reopens changed or removed drafts and retries unresolved geocoding", async () => {
+  const drafts = new Map<string, Draft>()
+  const store: ImportStore = {
+    find: async (_source, id) => drafts.get(id),
+    recent: async (_source, _since, exclude) => [...drafts.values()].filter((draft) => !exclude.includes(draft.event.externalId)),
+    checked: async () => {},
+    isDuplicate: async () => false,
+    save: async (draft) => { drafts.set(draft.event.externalId, JSON.parse(JSON.stringify(draft))) },
+  }
+  let events: SourceEvent[] = [fair()]
+  const adapter: EventSourceAdapter = {
+    id: "fixture",
+    list: async () => ({ events, warnings: [] }),
+    revisit: async () => "unavailable",
+  }
+  const geocode = jest.fn().mockRejectedValueOnce(new Error("unavailable")).mockResolvedValue(null)
+  expect((await importEvents([adapter], store, geocode)).totals.new).toBe(1)
+  expect(drafts.get("1601")?.issues).toContain("geocoding_unavailable")
+  expect((await importEvents([adapter], store, geocode)).totals.updated).toBe(1)
+  expect((await importEvents([adapter], store, geocode)).totals.duplicates).toBe(1)
+  events = [{ ...fair(), status: "cancelled" }]
+  expect((await importEvents([adapter], store, geocode)).totals.updated).toBe(1)
+  expect(drafts.get("1601")?.issues).toContain("cancelled")
+  events = []
+  expect((await importEvents([adapter], store, geocode)).totals.updated).toBe(1)
+  expect(drafts.get("1601")).toMatchObject({ unavailable: true, reviewStatus: "pending" })
+})
+
+it("respects robots rules and avoids following redirects to other domains", async () => {
+  const request = jest.spyOn(global, "fetch")
+    .mockResolvedValueOnce(new Response("User-agent: *\nDisallow: /evento/privado/"))
+    .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: "https://example.com/" } }))
+  try {
+    const read = createMunicipalReader()
+    await expect(read(new URL("/evento/privado/", agendaListing).href)).rejects.toThrow("disallowed by robots.txt")
+    await expect(read(agendaListing)).rejects.toThrow("unexpected municipal URL or redirect")
+    expect(request).toHaveBeenCalledTimes(2)
+  } finally {
+    request.mockRestore()
+  }
+})
