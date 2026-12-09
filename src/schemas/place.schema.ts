@@ -18,6 +18,16 @@ import { z } from "zod"
  *         latitude: { type: number }
  *         longitude: { type: number }
  *         precision: { type: string, enum: [approximate, exact] }
+ *         match:
+ *           type: object
+ *           description: Optional provider match metadata. Confidence is not an assertion that a venue is correct.
+ *           properties:
+ *             resultType: { type: string }
+ *             confidence: { type: number, minimum: 0, maximum: 1 }
+ *             buildingConfidence: { type: number, minimum: 0, maximum: 1 }
+ *             matchType: { type: string }
+ *             street: { type: string }
+ *             houseNumber: { type: string }
  */
 const locationText = (max: number) =>
   z

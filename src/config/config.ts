@@ -58,6 +58,8 @@ export const config = {
   georefRequestsPerMinute: positiveEnvInteger(process.env.GEOREF_REQUESTS_PER_MINUTE, 60, 600),
 
   // Municipal event imports
+  eventImportAutoPublishSources: process.env.EVENT_IMPORT_AUTO_PUBLISH_SOURCES?.trim() ?? "",
+  eventImportCategoryMap: process.env.EVENT_IMPORT_CATEGORY_MAP?.trim() ?? "",
   eventImportSourcesEnabled: process.env.EVENT_IMPORT_SOURCES_ENABLED === "true",
   eventImportScheduleEnabled: process.env.EVENT_IMPORT_SCHEDULE_ENABLED === "true",
   eventImportIntervalMinutes: positiveEnvInteger(process.env.EVENT_IMPORT_INTERVAL_MINUTES, 1440, 10080),

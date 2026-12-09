@@ -3,6 +3,7 @@ export interface PlaceSearch {
   city: string
   province: string
   countryCode?: string
+  venueName?: string
   kind?: "address" | "venue"
 }
 
@@ -22,6 +23,7 @@ export interface GeocodedPlace {
   timezone: string
   latitude: number
   longitude: number
+  match?: { resultType?: string; confidence?: number; buildingConfidence?: number; street?: string; houseNumber?: string; matchType?: string }
   precision: "approximate" | "exact"
 }
 

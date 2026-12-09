@@ -12,6 +12,7 @@ import { badRequest } from "../../utils/errors"
 const resultRows = z.object({ results: z.array(z.unknown()) })
 const detailRows = z.object({ features: z.array(z.object({ properties: z.unknown() })) })
 const placeIdPattern = /^[a-zA-Z0-9_-]{2,503}$/
+const confidence = z.number().min(0).max(1).optional()
 const row = z.object({
   place_id: z.string().regex(placeIdPattern),
   formatted: addressSchema,
@@ -28,6 +29,11 @@ const row = z.object({
   timezone: z.object({ name: timezoneSchema }),
   result_type: z.string().optional(),
   name: localitySchema.nullish(),
+  street: z.string().optional(),
+  housenumber: z.string().optional(),
+  rank: z.object({
+    confidence, confidence_building_level: confidence, match_type: z.string().optional(),
+  }).optional(),
 })
 
 const normalizeText = (value: string) =>
@@ -54,14 +60,19 @@ function normalizePlace(value: unknown): GeocodedPlace | undefined {
     province,
     countryCode: result.country_code.toUpperCase(),
     timezone: result.timezone.name,
-    precision: "approximate",
+    precision: result.result_type === "building" && (result.rank?.confidence_building_level ?? 0) >= 0.95 ? "exact" : "approximate",
+    ...(result.rank || result.street ? { match: {
+      resultType: result.result_type, confidence: result.rank?.confidence,
+      buildingConfidence: result.rank?.confidence_building_level, matchType: result.rank?.match_type,
+      street: result.street, houseNumber: result.housenumber,
+    } } : {}),
   }
 }
 
 function searchParams(query: PlaceSearch) {
-  const { address, city, province, countryCode = "AR", kind } = query
+  const { address, venueName, city, province, countryCode = "AR", kind } = query
   return {
-    text: [address, city, province].filter(Boolean).join(", "),
+    text: [venueName, address, city, province].filter(Boolean).join(", "),
     bias: `countrycode:${countryCode.toLowerCase()}`,
     limit: "5",
     format: "json",
@@ -145,12 +156,12 @@ export class GeoapifyProvider implements GeocodingProvider {
       url.search = new URLSearchParams(params).toString()
       return url
     } catch {
-      throw Boom.serverUnavailable("Geoapify configuration is invalid")
+      throw Boom.serverUnavailable("Geoapify configuration is invalid", { geocoding: { provider: this.name, reason: "configuration" } })
     }
   }
 
   private lookup(path: string, params: Record<string, string>) {
-    if (!this.options.apiKey) throw Boom.serverUnavailable("Geoapify is currently unavailable")
+    if (!this.options.apiKey) throw Boom.serverUnavailable("Geoapify API key is missing", { geocoding: { provider: this.name, reason: "configuration" } })
     const url = this.url(path, params)
     const key = url.href
     const cached = this.cache.get(key)
@@ -182,7 +193,7 @@ export class GeoapifyProvider implements GeocodingProvider {
   }
 
   private async request(url: URL, details: boolean) {
-    if (Date.now() < this.blockedUntil) throw Boom.tooManyRequests("Geoapify request limit reached")
+    if (Date.now() < this.blockedUntil) throw Boom.tooManyRequests("Geoapify request limit reached", { geocoding: { provider: this.name, reason: "credit_or_rate_limit", httpStatus: 429 } })
     await this.options.reserveCredit()
     const signal = AbortSignal.timeout(this.options.timeoutMs)
     const upstream = new URL(url)
@@ -194,20 +205,23 @@ export class GeoapifyProvider implements GeocodingProvider {
         const retryAfter = response.headers.get("retry-after")
         const seconds = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) : 30
         this.blockedUntil = Math.max(this.blockedUntil, Date.now() + Math.min(300, Math.max(1, seconds)) * 1000)
-        throw Boom.tooManyRequests("Geoapify request limit reached")
+        throw Boom.tooManyRequests("Geoapify request limit reached", { geocoding: { provider: this.name, reason: "credit_or_rate_limit", httpStatus: 429 } })
       }
       if (details && response.status === 404) return []
-      if (response.status === 503) throw Boom.serverUnavailable("Geoapify is temporarily unavailable")
-      if (!response.ok) throw Boom.badGateway("Geoapify returned an error")
+      if (!response.ok) {
+        const data = { geocoding: { provider: this.name, reason: "provider_http", httpStatus: response.status } }
+        if (response.status === 503) throw Boom.serverUnavailable("Geoapify is temporarily unavailable", data)
+        throw Boom.badGateway("Geoapify returned an error", data)
+      }
       payload = await response.json()
     } catch (error) {
       if (Boom.isBoom(error)) throw error
-      if (signal.aborted) throw Boom.gatewayTimeout("Geoapify timed out")
-      throw Boom.badGateway("Geoapify returned an invalid response or could not be reached")
+      if (signal.aborted) throw Boom.gatewayTimeout("Geoapify timed out", { geocoding: { provider: this.name, reason: "timeout" } })
+      throw Boom.badGateway("Geoapify returned an invalid response or could not be reached", { geocoding: { provider: this.name, reason: "network_or_response" } })
     }
 
     const parsed = details ? detailRows.safeParse(payload) : resultRows.safeParse(payload)
-    if (!parsed.success) throw Boom.badGateway("Geoapify returned an invalid response")
+    if (!parsed.success) throw Boom.badGateway("Geoapify returned an invalid response", { geocoding: { provider: this.name, reason: "network_or_response" } })
     const items =
       "features" in parsed.data ? parsed.data.features.map((feature) => feature.properties) : parsed.data.results
     const places = new Map<string, GeocodedPlace>()

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import request from "supertest"
 import app from "../app"
 import { config } from "../config/config"
+import User from "../models/user.model"
 import { GeoapifyProvider } from "../services/geocoding/geoapify.provider"
 import { GeorefProvider } from "../services/geocoding/georef.provider"
 import { generateToken } from "../utils/jwt"
@@ -43,6 +44,7 @@ const token = () =>
 const provider = (reserveCredit = jest.fn().mockResolvedValue(undefined), timeoutMs = 50) =>
   new GeoapifyProvider({ apiKey: "test-key", baseUrl: "https://api.geoapify.com/v1", reserveCredit, timeoutMs })
 
+beforeEach(() => jest.spyOn(User, "findByPk").mockResolvedValue(User.build()))
 afterEach(() => jest.restoreAllMocks())
 
 it("prioritizes Argentina and the chosen city while keeping international named results", async () => {
@@ -153,7 +155,10 @@ it("does not retry provider errors or expose URLs with the key, and backs off af
     message: "Geoapify returned an invalid response or could not be reached",
     output: { statusCode: 502 },
   })
-  await expect(client.search(query)).rejects.toMatchObject({ output: { statusCode: 503 } })
+  await expect(client.search(query)).rejects.toMatchObject({
+    output: { statusCode: 503 },
+    data: { geocoding: { reason: "provider_http", provider: "geoapify", httpStatus: 503 } },
+  })
   await expect(client.search(query)).rejects.toMatchObject({ output: { statusCode: 429 } })
   await expect(client.autocomplete(query)).rejects.toMatchObject({ output: { statusCode: 429 } })
   expect(fetch).toHaveBeenCalledTimes(3)

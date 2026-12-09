@@ -1,5 +1,7 @@
 # BE-05 · Importación de eventos de Santa Fe
 
+Consultar [BE-05.2 a BE-05.4](BE-05.2-05.4-reparacion-publicacion.md) para la política vigente de reparación, horarios y publicación automática. Los resultados de este documento corresponden al dry-run inicial.
+
 ## Fuentes verificadas el 8 de diciembre de 2026
 
 | Fuente | Resultado | Integración |
@@ -43,9 +45,9 @@ El servidor de larga duración programa la primera corrida tras el intervalo, co
 
 ## Datos y revisión
 
-Los borradores municipales usan el flujo de BE-04 y aparecen en `GET /api/admin/events/drafts`. El campo `importSnapshot` conserva el último dato observado para que el moderador compare la evidencia con el evento. Un cambio o retiro en origen devuelve el evento publicado a borrador para revisión y conserva los campos editados por el moderador. La publicación requiere aprobación de BE-04 y confirmación de la fuente.
+Los borradores municipales usan el flujo de BE-04 y aparecen en `GET /api/admin/events/drafts`. El campo `importSnapshot` conserva el último dato observado para que el moderador compare la evidencia con el evento. Un cambio con datos confirmados actualiza el evento y conserva los campos editados por el moderador. Un retiro sin confirmación de cancelación se conserva como evidencia. La publicación requiere verificación automática de una fuente autorizada o aprobación de BE-04.
 
-Las fechas sin offset se interpretan en `America/Argentina/Cordoba`, zona de Santa Fe anunciada por el sitio municipal. Los instantes confirmados se guardan en UTC. Un intervalo de varios días requiere evidencia de continuidad. Para horarios separados o continuidad ambigua se preservan las fechas y el horario originales, y los campos UTC quedan vacíos hasta completar la revisión. La ausencia de datos y las contradicciones quedan registradas en `missingFields` e `issues`. BE-03 aporta un candidato de ubicación cuando devuelve una sola opción para Santa Fe Capital. El candidato queda pendiente de confirmación humana.
+Las fechas sin offset se interpretan en `America/Argentina/Cordoba`, zona de Santa Fe anunciada por el sitio municipal. Los instantes confirmados se guardan en UTC. Un intervalo de varios días requiere evidencia de continuidad. Para horarios separados o continuidad ambigua se preservan los días y la franja original, y se convierten a UTC los instantes respaldados por la fuente. La ausencia de datos y las contradicciones quedan registradas en `missingFields` e `issues`. BE-03 aporta un candidato de ubicación cuando devuelve una sola opción para Santa Fe Capital. El candidato queda pendiente de confirmación humana.
 
 BE-04 reutiliza el mismo registro para cada combinación de fuente e ID externo, y presenta posibles duplicados entre fuentes para revisión. La recolección municipal omite referencias repetidas al mismo evento o muestra. Un futuro adaptador para flyers revisados por personas puede entregar el mismo contrato `EventSourceAdapter`.
 

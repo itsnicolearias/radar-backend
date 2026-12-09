@@ -1,3 +1,4 @@
+import type { EventSchedule, ScheduleType } from "./event-schedule.interface";
 import type { EVENT_PUBLICATION_STATUSES, EVENT_SOURCE_TYPES } from "../constants/event.constants";
 import type { z } from "zod";
 import type { createEventSchema, updateEventSchema } from "../schemas/event.schema";
@@ -40,6 +41,9 @@ export interface EventAttributes extends EventLocationAttributes {
   lastVerifiedAt: Date | null;
   ticketUrl: string | null;
   currency: string | null;
+  scheduleType: ScheduleType | null;
+  schedule: EventSchedule | null;
+  importManualFields: string[] | null;
   importSnapshot: unknown;
   importCheckedAt: Date | null;
 }

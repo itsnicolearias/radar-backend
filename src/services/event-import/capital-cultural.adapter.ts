@@ -2,6 +2,7 @@ import { load } from "cheerio"
 import type { EventSourceAdapter, SourceEvent } from "../../interfaces/event-source-adapter.interface"
 import { agendaListing, agendaUrl, displayedDates, object, parseAgendaDetail, textValue } from "./agenda.adapter"
 import { normalizeEventText } from "../../utils/normalize-event-text"
+import { reportedDailyHours } from "./event-schedule"
 import type { ReadSource } from "./source-http"
 
 export const cultureHome = "https://www.santafeciudad.gov.ar/capitalcultural/"
@@ -13,6 +14,7 @@ export function capitalCulturalAdapter(
 ): EventSourceAdapter {
   const root = new URL(listing)
   root.pathname = root.pathname.replace(/\/?$/, "/")
+  const agendaFeed = new URL("wp-admin/admin-ajax.php?action=cca_eventos", root)
   const proposalApi = new URL("wp-json/wp/v2/cc_propuesta/", root)
   const venuePath = new URL("museos-y-salas/", root).pathname
   const origins = new Set([root.origin])
@@ -78,7 +80,7 @@ export function capitalCulturalAdapter(
       organizer: readDetails(modal, "organizador"),
       price: readDetails(modal, "entrada") ?? readDetails(modal, "costo"),
       schedule: [dateLabel, hours].filter(Boolean).join(" · ") || undefined,
-      start, end, status,
+      start, end, status, dailyHours: reportedDailyHours(hours),
       timing: end ? (/\ba viernes\b|\bs[áa]bados\b/i.test(hours ?? "") ? "separate_sessions" : "unconfirmed_multiday") : undefined,
     }
   }
@@ -90,13 +92,26 @@ export function capitalCulturalAdapter(
       if (response.status !== 200) throw new Error(`HTTP ${response.status} for ${listing.href}`)
       const $ = load(response.body)
       const urls = new Set<string>()
-      $("#agenda a.cci-card[href]").each((_i, el) => {
-        const href = $(el).attr("href") ?? ""
-        if (!URL.canParse(href, root.href)) return
+      const addUrl = (href?: string) => {
+        if (!href || !URL.canParse(href, root.href)) return false
         const link = new URL(href, root)
         const url = agendaUrl(link.href, agendaListingUrl) ?? cultureProposal(link.href)?.url.href
-        if (url) urls.add(url)
-      })
+        if (!url) return false
+        urls.add(url)
+        return true
+      }
+      $("#agenda a.cci-card[href]").each((_i, el) => { addUrl($(el).attr("href")) })
+      if (!urls.size && $('[data-cci="agenda"]').length && response.body.includes("action=cca_eventos")) {
+        const feed = await read(agendaFeed.href)
+        if (feed.status !== 200) throw new Error(`Capital Cultural agenda feed HTTP ${feed.status}`)
+        const data = object(JSON.parse(feed.body))
+        if (data.ok !== true || !Array.isArray(data.events)) throw new Error("cultural agenda feed format unrecognized")
+        const now = typeof data.now === "number" ? data.now : Date.now() / 1000
+        const upcoming = data.events.map(object).filter((item) => typeof item.end === "number" && item.end > now &&
+          ("inicio" in item ? item.inicio === true : Array.isArray(item.categories) && item.categories.includes("Cultura")))
+        for (const item of upcoming.slice(0, 50)) addUrl(textValue(item.cc_url)) || addUrl(textValue(item.url))
+        if (!upcoming.length) return { events: [], warnings: [] }
+      }
       if (!urls.size) throw new Error("no events or cultural agenda format unrecognized")
       const events: SourceEvent[] = []
       const warnings: string[] = []

@@ -1,6 +1,7 @@
 import { load } from "cheerio"
 import type { EventSourceAdapter, SourceEvent } from "../../interfaces/event-source-adapter.interface"
 import { normalizeEventText } from "../../utils/normalize-event-text"
+import { reportedDailyHours } from "./event-schedule"
 import type { ReadSource } from "./source-http"
 
 export const agendaListing = "https://agenda.santafeciudad.gov.ar/eventos/"
@@ -96,6 +97,14 @@ export function parseAgendaDetail(html: string, url: string): SourceEvent | unde
   const multiday = Boolean(begins && end && begins.slice(0, 10) !== end.slice(0, 10))
   const continuous = multiday && /\b(?:ininterrumpid[oa]|sin interrupciones|abierto las 24 horas)\b/i.test(narrative ?? "")
   const sessions = multiday && /\b(?:todos los d[ií]as|cada d[ií]a|lunes a|martes a|s[aá]bados|domingos|podr[aá] visitarse|horarios|funciones)\b|\b\d{1,2}\/\d{1,2}:/i.test(narrative ?? "")
+  const dailyHours = multiday && !continuous
+    ? reportedDailyHours(schedule) ?? reportedDailyHours(narrative) : undefined
+  const subEvents = [schema.subEvent].flat().map(object)
+  const explicitSessions = subEvents.flatMap((item) => {
+    const start = textValue(item.startDate)
+    const end = textValue(item.endDate)
+    return start && end ? [{ start, end }] : []
+  })
   const id = $(".em-event-single").attr("class")?.match(/\bem-event-(\d+)\b/)?.[1]
   const canonical = agendaUrl($('link[rel="canonical"]').attr("href"), new URL(url)) ?? url
   return {
@@ -108,7 +117,8 @@ export function parseAgendaDetail(html: string, url: string): SourceEvent | unde
     organizer: textValue(object(schema.organizer).name) ?? sections.get("organizador"),
     price: ticket ?? price,
     start: begins, end, schedule, status,
-    timing: continuous ? "continuous" : sessions ? "separate_sessions" : multiday ? "unconfirmed_multiday" : undefined,
+    dailyHours, sessions: explicitSessions.length === subEvents.length && explicitSessions.length ? explicitSessions : undefined,
+    timing: continuous ? "continuous" : dailyHours ? "daily" : sessions ? "separate_sessions" : multiday ? "unconfirmed_multiday" : undefined,
     notes: ticket && price && /^gratuito$/i.test(price) ? ["conflicting_price"] : undefined,
   }
 }

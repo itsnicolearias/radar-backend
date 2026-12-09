@@ -30,7 +30,7 @@ export async function reserveGeoapifyCredit() {
       }
     )
   } catch {
-    throw Boom.serverUnavailable("Geocoding quota is temporarily unavailable")
+    throw Boom.serverUnavailable("Geocoding quota is temporarily unavailable", { geocoding: { provider: "geoapify", reason: "quota_unavailable" } })
   }
-  if (accepted.length === 0) throw Boom.tooManyRequests("Geocoding request limit reached")
+  if (accepted.length === 0) throw Boom.tooManyRequests("Geocoding request limit reached", { geocoding: { provider: "geoapify", reason: "credit_or_rate_limit" } })
 }

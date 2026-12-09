@@ -10,6 +10,7 @@ import { reserveGeoapifyCredit } from "../services/geocoding/geocoding-budget";
 import { Event, Subscription, sequelize } from "../models";
 import accountTypeMigration from "../migrations/20261208121000-add-user-account-type";
 import moderationMigration from "../migrations/20261208120000-add-official-event-metadata";
+import schedulesMigration from "../migrations/20261209120000-add-event-schedules";
 import observationsMigration from "../migrations/20261208122000-add-municipal-event-observations";
 import type { EventCreationAttributes } from "../interfaces/event.interface";
 import eventService from "../services/event.service";
@@ -90,6 +91,7 @@ describe("Event API", () => {
     await moderationMigration.up(sequelize.getQueryInterface());
     await accountTypeMigration.up(sequelize.getQueryInterface());
     await observationsMigration.up(sequelize.getQueryInterface());
+    await schedulesMigration.up(sequelize.getQueryInterface());
     await Subscription.schema(schema).sync();
 
     await sequelize.query(`

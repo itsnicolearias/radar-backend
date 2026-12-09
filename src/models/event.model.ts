@@ -40,6 +40,9 @@ class Event extends Model<EventAttributes, EventCreationAttributes> implements E
   declare lastVerifiedAt: Date | null
   declare ticketUrl: string | null
   declare currency: string | null
+  declare scheduleType: EventAttributes["scheduleType"]
+  declare schedule: EventAttributes["schedule"]
+  declare importManualFields: string[] | null
   declare importSnapshot: unknown
   declare importCheckedAt: Date | null
 
@@ -135,6 +138,9 @@ Event.init(
       type: DataTypes.STRING,
       allowNull: true,
     },
+    scheduleType: { type: DataTypes.STRING(16) },
+    schedule: { type: DataTypes.JSONB },
+    importManualFields: { type: DataTypes.JSONB },
     importSnapshot: { type: DataTypes.JSONB },
     importCheckedAt: { type: DataTypes.DATE },
     sourceType: {
@@ -186,7 +192,7 @@ Event.init(
   {
     sequelize,
     tableName: "events",
-    defaultScope: { attributes: { exclude: ["importSnapshot", "importCheckedAt"] } },
+    defaultScope: { attributes: { exclude: ["importSnapshot", "importCheckedAt", "importManualFields"] } },
     timestamps: true,
     underscored: true,
   },
