@@ -496,10 +496,62 @@ describe("Official and external event moderation", () => {
     expect(JSON.stringify(listing.body)).toContain(id);
     const distant = await request(app).get(radar).set("Authorization", regular).expect(200);
     expect(JSON.stringify(distant.body)).not.toContain(id);
-    const stored = (await Event.findByPk(id))!.schedule!;
-    await Event.update({ schedule: { ...stored, sessions: [{ startsAt: date(23), endsAt: date(25) }] } }, { where: { eventId: id } });
+    const edit = await request(app).patch(`${admin}/${id}`).set("Authorization", moderator)
+      .send({ startDate: date(23), endDate: date(25) }).expect(200);
+    expect(edit.body.event).toMatchObject({ scheduleType: "unknown", schedule: null });
+    await request(app).post(`${admin}/${id}/approve`).set("Authorization", moderator)
+      .send({ sourceVerified: true }).expect(400);
+
+    const sessions = [{ startsAt: date(23), endsAt: date(25) }];
+    await request(app).patch(`${admin}/${id}`).set("Authorization", moderator)
+      .send({ startDate: date(24), sessions }).expect(400);
+    const replacement = await request(app).patch(`${admin}/${id}`).set("Authorization", moderator)
+      .send({ sessions }).expect(200);
+    expect(replacement.body.event).toMatchObject({
+      scheduleType: "specific", startDate: date(23), endDate: date(25), schedule: { sessions },
+    });
+    await request(app).post(`${admin}/${id}/approve`).set("Authorization", moderator)
+      .send({ sourceVerified: true }).expect(200);
     const nearby = await request(app).get(radar).set("Authorization", regular).expect(200);
     expect(JSON.stringify(nearby.body)).toContain(id);
+  });
+
+  it("clears obsolete importer-owned free prices and preserves prices set by moderation", async () => {
+    const dates = importData();
+    const sourceName = "agenda-verificacion-precios";
+    const baseline: SourceEvent = {
+      externalId: dates.externalId, originalUrl: "https://example.org/eventos/precio",
+      title: "Evento con cambio de precio", venue: "Sala de eventos", start: dates.startDate, end: dates.endDate,
+    };
+    let observation = { ...baseline, price: "Gratuito" };
+    const source = { id: sourceName, list: async () => ({ events: [observation], warnings: [] }) };
+    await runStoredImport([source]);
+    const official = await Event.findOne({ where: { sourceName, externalId: dates.externalId } });
+    expect(official?.price).toBe(0);
+    const id = official!.eventId;
+    await request(app).patch(`${admin}/${id}`).set("Authorization", moderator).send(coords).expect(200);
+    await request(app).post(`${admin}/${id}/approve`).set("Authorization", moderator)
+      .send({ sourceVerified: true }).expect(200);
+
+    observation = { ...baseline, price: "" };
+    await runStoredImport([source]);
+    expect((await Event.findByPk(id))?.price).toBe(0);
+
+    observation = { ...baseline, price: "Entrada arancelada" };
+    await runStoredImport([source]);
+    expect(await Event.findByPk(id)).toMatchObject({ price: null, publicationStatus: "published" });
+
+    observation = { ...baseline, price: "Gratuito" };
+    await runStoredImport([source]);
+    expect((await Event.findByPk(id))?.price).toBe(0);
+    observation = { ...baseline, price: "Gratuito", notes: ["conflicting_price"] };
+    await runStoredImport([source]);
+    expect((await Event.findByPk(id))?.price).toBeNull();
+
+    await request(app).patch(`${admin}/${id}`).set("Authorization", moderator).send({ price: 0 }).expect(200);
+    observation = { ...baseline, price: "$5000" };
+    await runStoredImport([source]);
+    expect((await Event.findByPk(id))?.price).toBe(0);
   });
 
 });

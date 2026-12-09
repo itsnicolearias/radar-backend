@@ -71,6 +71,14 @@ export function mergeFields(event: Event, draft: Draft, category: string | undef
   const updatable = (field: keyof EventAttributes) =>
     !locked.has(field) && (event[field] == null || matchesField(field, event[field], managed[field]))
 
+  const priceText = draft.event.price?.trim() ?? ""
+  const paidLabel = /^(?:pag[oa]|arancelad[oa])$|\b(?:arancelad[oa]s?|entrada paga|acceso pago|con costo|con cargo)\b/i.test(priceText)
+  const amount = priceText.match(/(?:\$|\bARS\b)\s*([0-9.,]+)/i)?.[1]
+  const contradictsFree = draft.issues.includes("conflicting_price") || paidLabel || Boolean(amount && /[1-9]/.test(amount))
+  if (!draft.unavailable && contradictsFree && event.price === 0 && updatable("price")) {
+    patch.price = null
+  }
+
   const locationVerified = draft.geocoding && position.every(updatable)
   if (candidate.schedule && event.schedule && draft.scheduleType === "unknown") {
     candidate.schedule = {

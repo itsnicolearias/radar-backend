@@ -145,12 +145,46 @@ export function returnImportToReview(
   return event.update({ ...data, publicationStatus: "draft", lastVerifiedAt: null }, { transaction });
 }
 
+function scheduleEdits(event: Event, { startDate, endDate, scheduleType, sessions }: EditImportedEventInput): Partial<EventAttributes> {
+  if (sessions) {
+    const ordered = [...sessions].sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
+    const first = ordered[0].startsAt;
+    const last = ordered.reduce((end, entry) => entry.endsAt > end ? entry.endsAt : end, ordered[0].endsAt);
+    if ((startDate && startDate > first) || (endDate && endDate < last)) {
+      throw badRequest("Event dates must contain every session");
+    }
+    return {
+      startDate: startDate ?? first,
+      endDate: endDate ?? last,
+      scheduleType: "specific",
+      schedule: {
+        timezone: event.schedule?.timezone ?? event.timezone ?? "UTC",
+        startDay: null, endDay: null, sourceText: null,
+        sessions: ordered.map(({ startsAt, endsAt }) => ({ startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString() })),
+      },
+    };
+  }
+  if (scheduleType === "continuous") return { scheduleType, schedule: null };
+
+  const datesChanged = (startDate && startDate.getTime() !== event.startDate?.getTime()) ||
+    (endDate && endDate.getTime() !== event.endDate?.getTime());
+  if (datesChanged && (event.scheduleType === "daily" || event.scheduleType === "specific")) {
+    return { scheduleType: "unknown", schedule: null };
+  }
+  return {};
+}
+
 export function editImportedEvent(eventId: string, data: EditImportedEventInput) {
   return withLockedImport(eventId, async (event, transaction) => {
     if (event.publicationStatus !== "draft" && event.publicationStatus !== "published") {
       throw conflict("Only draft and published imports can be edited");
     }
-    const manualFields = new Set([...(event.importManualFields ?? []), ...Object.keys(data)]);
+    const { sessions, scheduleType, ...fields } = data;
+    const schedule = scheduleEdits(event, { startDate: fields.startDate, endDate: fields.endDate, scheduleType, sessions });
+    const manualFields = new Set([...(event.importManualFields ?? []), ...Object.keys(fields), ...Object.keys(schedule)]);
+    if (schedule.scheduleType) {
+      ["startDate", "endDate"].forEach((field) => manualFields.add(field));
+    }
     const locationFields = ["location", "latitude", "longitude"];
     const positionChanged = locationFields.some((field) => field in data);
     if (positionChanged) locationFields.forEach((field) => manualFields.add(field));
@@ -158,7 +192,7 @@ export function editImportedEvent(eventId: string, data: EditImportedEventInput)
       locationSource: null, placeId: null, geocodingProvider: null,
       city: null, province: null, countryCode: null, timezone: null,
     } : {};
-    await returnImportToReview(event, { ...data, ...position }, transaction);
+    await returnImportToReview(event, { ...fields, ...schedule, ...position }, transaction);
     await event.update({ importManualFields: [...manualFields] }, { transaction, silent: true });
     return reviewData(event, transaction);
   });
@@ -169,6 +203,9 @@ export function approveImportedEvent(eventId: string, approval: ApproveImportedE
     if (event.publicationStatus === "published") return event;
     if (event.publicationStatus !== "draft") throw conflict("Only drafts can be approved");
 
+    if (event.scheduleType === "unknown" && event.importManualFields?.includes("schedule")) {
+      throw badRequest("Confirm replacement sessions or a continuous schedule before approving");
+    }
     const issues = publicationIssues(event);
     if (issues.some((item) => ["missing_title", "missing_venue", "invalid_publication_dates"].includes(item))) {
       throw badRequest("Publication requires a title, a venue and an end date after the start date");
