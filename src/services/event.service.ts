@@ -78,7 +78,17 @@ class EventService {
       where: {
         ...visibleEvents(userId),
         ...eventWindow(now, new Date(now.getTime() + RADAR_EVENT_LOOKAHEAD_MS)),
-        [Op.and]: geographic.where,
+        [Op.and]: [
+          geographic.where,
+          sequelize.literal(`(
+            "Event"."schedule_type" IS NULL OR "Event"."schedule_type" = 'continuous' OR
+            ("Event"."schedule_type" IN ('daily', 'specific') AND EXISTS (
+              SELECT 1 FROM jsonb_array_elements(coalesce("Event"."schedule"->'sessions', '[]'::jsonb)) AS session
+              WHERE (session->>'endsAt')::timestamptz > ${sequelize.escape(now)}
+                AND (session->>'startsAt')::timestamptz <= ${sequelize.escape(new Date(now.getTime() + RADAR_EVENT_LOOKAHEAD_MS))}
+            ))
+          )`),
+        ],
       },
       order: [[sequelize.col("distance"), "ASC"], ["eventId", "ASC"]],
       limit: 50,
@@ -158,7 +168,7 @@ class EventService {
       if (eventData.startDate !== undefined || eventData.endDate !== undefined) {
         const startDate = eventData.startDate ?? event.startDate;
         const endDate = eventData.endDate ?? event.endDate;
-        if (!endDate || endDate <= startDate) {
+        if (!startDate || !endDate || endDate <= startDate) {
           throw validationError("endDate must be after startDate");
         }
       }

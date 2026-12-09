@@ -62,7 +62,7 @@ export class GeorefProvider implements GeocodingProvider {
       this.requests = 0
     }
     if (this.requests >= this.requestsPerMinute) {
-      throw Boom.tooManyRequests("Geocoding request limit reached")
+      throw Boom.tooManyRequests("Geocoding request limit reached", { geocoding: { provider: this.name, reason: "credit_or_rate_limit" } })
     }
     this.requests++
 
@@ -72,19 +72,23 @@ export class GeorefProvider implements GeocodingProvider {
     let payload: unknown
     try {
       const response = await fetch(url, { signal, redirect: "error", headers: { Accept: "application/json" } })
-      if (response.status === 429 || response.status === 503) {
-        throw Boom.serverUnavailable("Geocoding provider is temporarily unavailable")
+      if (!response.ok) {
+        const data = { geocoding: { provider: this.name, reason: response.status === 429 ? "credit_or_rate_limit" : "provider_http",
+          httpStatus: response.status } }
+        if (response.status === 429 || response.status === 503) {
+          throw Boom.serverUnavailable("Geocoding provider is temporarily unavailable", data)
+        }
+        throw Boom.badGateway("Geocoding provider returned an error", data)
       }
-      if (!response.ok) throw Boom.badGateway("Geocoding provider returned an error")
       payload = await response.json()
     } catch (error) {
       if (Boom.isBoom(error)) throw error
-      if (signal.aborted) throw Boom.gatewayTimeout("Geocoding provider timed out")
-      throw Boom.badGateway("Geocoding provider returned an invalid response or could not be reached")
+      if (signal.aborted) throw Boom.gatewayTimeout("Geocoding provider timed out", { geocoding: { provider: this.name, reason: "timeout" } })
+      throw Boom.badGateway("Geocoding provider returned an invalid response or could not be reached", { geocoding: { provider: this.name, reason: "network_or_response" } })
     }
 
     const data = responseSchema.safeParse(payload)
-    if (!data.success) throw Boom.badGateway("Geocoding provider returned an invalid response")
+    if (!data.success) throw Boom.badGateway("Geocoding provider returned an invalid response", { geocoding: { provider: this.name, reason: "network_or_response" } })
 
     const places = new Map<string, GeocodedPlace>()
     for (const item of data.data.direcciones) {

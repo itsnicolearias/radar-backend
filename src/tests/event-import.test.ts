@@ -1,0 +1,228 @@
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
+import { config } from "../config/config"
+import type { EventSourceAdapter, SourceEvent } from "../interfaces/event-source-adapter.interface"
+import { agendaAdapter, agendaListing, parseAgendaDetail } from "../services/event-import/agenda.adapter"
+import { capitalCulturalAdapter, cultureHome } from "../services/event-import/capital-cultural.adapter"
+import { Draft, ImportStore, importEvents, normalizeEvent } from "../services/event-import/event-import.service"
+import { municipalSources } from "../services/event-import/municipal-sources"
+import { createMunicipalReader, ReadSource } from "../services/event-import/source-http"
+
+const fairUrl = new URL("/evento/feria/", agendaListing).href
+const exhibitionUrl = new URL("/evento/muestra/", agendaListing).href
+const venueUrl = new URL("museos-y-salas/museo/", cultureHome).href
+const proposalUrl = venueUrl + "#ccp-propuesta-32517"
+const apiUrl = new URL("wp-json/wp/v2/cc_propuesta/32517", cultureHome).href
+const fixture = (file: string) => readFileSync(join(__dirname, "fixtures", "event-import", file), "utf8")
+const fair = () => parseAgendaDetail(fixture("agenda-fair.html"), fairUrl)!
+const card = (url: string) => `<div class="em-event em-item" data-href="${url}"></div>`
+
+function source(pages: Record<string, string>): ReadSource {
+  return async (url) => ({
+    status: url in pages ? 200 : 404,
+    body: pages[url] ?? "",
+  })
+}
+
+it("prioritizes JSON-LD and reads missing fields from the municipal detail", () => {
+  const event = fair()
+  expect(event).toMatchObject({ externalId: "1601", category: "Feria", price: "Gratuito" })
+  expect(normalizeEvent(event)).toMatchObject({
+    startsAt: "2026-12-08T19:00:00.000Z", endsAt: "2026-12-09T00:00:00.000Z", missingFields: ["organizer"],
+  })
+})
+
+it("preserves a continuous interval and sends daily hours for review", () => {
+  const event = { ...fair(), start: "2026-12-08T20:00", end: "2026-12-10T09:00" }
+  expect(normalizeEvent({ ...event, timing: "continuous" })).toMatchObject({
+    startsAt: "2026-12-08T23:00:00.000Z", endsAt: "2026-12-10T12:00:00.000Z",
+  })
+  expect(normalizeEvent(event)).toMatchObject({ startsAt: "2026-12-08T23:00:00.000Z", issues: ["multiday_schedule_requires_review"] })
+  const exhibition = parseAgendaDetail(fixture("agenda-exhibition.html"), exhibitionUrl)!
+  expect(exhibition).toMatchObject({ timing: "separate_sessions", start: "2026-10-23T09:00" })
+  expect(normalizeEvent(exhibition)).toMatchObject({ startsAt: "2026-10-23T12:00:00.000Z", endsAt: "2027-02-07T16:00:00.000Z", scheduleType: "unknown", issues: ["multiday_schedule_requires_review"] })
+})
+
+it("flags invalid dates instead of filling in a time or storing an inverted interval", () => {
+  expect(normalizeEvent({ ...fair(), start: "2026-02-30T10:00", end: undefined })).toMatchObject({
+    startsAt: null, endsAt: null, issues: expect.arrayContaining(["start_time_missing_or_invalid"]),
+  })
+  expect(normalizeEvent({ ...fair(), start: "2026-12-08T10:00", end: "2026-12-08T09:00" })).toMatchObject({
+    startsAt: "2026-12-08T13:00:00.000Z", endsAt: null, issues: expect.arrayContaining(["end_before_start"]),
+  })
+})
+
+it("reads paginated Agenda cards, matches Capital Cultural referrals, and retains cultural program dates", async () => {
+  const page2 = agendaListing + "?pno=2"
+  const read = source({
+    [agendaListing]: card(fairUrl) + card(fairUrl) + `<div class="em-pagination"><a class="next page-numbers" href="${page2}">2</a></div>`,
+    [page2]: card(new URL("/evento/borrado/", agendaListing).href),
+    [fairUrl]: fixture("agenda-fair.html"),
+    [cultureHome]: `<section id="agenda"><a class="cci-card" href="${fairUrl}"></a><a class="cci-card" href="${proposalUrl}"></a></section>`,
+    [venueUrl]: fixture("culture-venue.html"),
+    [apiUrl]: fixture("culture-proposal.json"),
+  })
+  const report = await importEvents([agendaAdapter(read, 3), capitalCulturalAdapter(read)])
+  expect(report.totals).toMatchObject({ found: 4, new: 2, duplicates: 1, updated: 0, rejected: 1 })
+  expect(report.previews[1]).toMatchObject({
+    reviewStatus: "pending", startsAt: "2026-10-23T12:00:00.000Z", scheduleType: "daily", issues: ["geocoding_skipped"],
+    event: { start: "2026-10-23", end: "2027-02-07", address: "Piedras 7352, barrio Guadalupe" },
+  })
+})
+
+it("uses the public Capital Cultural data feed when cards are populated by JavaScript", async () => {
+  const feedUrl = new URL("wp-admin/admin-ajax.php?action=cca_eventos", cultureHome).href
+  const read = jest.fn(source({
+    [cultureHome]: '<ul data-cci="agenda"></ul><script>fetch("/capitalcultural/wp-admin/admin-ajax.php?action=cca_eventos")</script>',
+    [feedUrl]: JSON.stringify({ ok: true, now: 100, events: [
+      { cc_url: proposalUrl, url: fairUrl, inicio: true, end: 101 },
+      { url: exhibitionUrl, inicio: false, end: 105 },
+      { url: fairUrl, inicio: true, end: 99 },
+    ] }),
+    [venueUrl]: fixture("culture-venue.html"), [apiUrl]: fixture("culture-proposal.json"),
+  }))
+  expect((await capitalCulturalAdapter(read).list()).events).toMatchObject([
+    { originalUrl: proposalUrl, dailyHours: { start: "09:00", end: "13:00", weekdays: [2, 3, 4, 5] } },
+  ])
+  expect(read).not.toHaveBeenCalledWith(fairUrl)
+})
+
+it("stores only confirmed individual sessions and their UTC envelope", () => {
+  const event = normalizeEvent({
+    ...fair(), timing: "separate_sessions",
+    start: "2026-12-08", end: "2026-12-13",
+    sessions: [
+      { start: "2026-12-08T19:00", end: "2026-12-08T20:00" },
+      { start: "2026-12-13T20:00", end: "2026-12-13T21:00" },
+    ],
+  })
+  expect(event).toMatchObject({
+    scheduleType: "specific", startsAt: "2026-12-08T22:00:00.000Z", endsAt: "2026-12-14T00:00:00.000Z",
+    schedule: { startDay: "2026-12-08", endDay: "2026-12-13", sessions: [
+      { startsAt: "2026-12-08T22:00:00.000Z", endsAt: "2026-12-08T23:00:00.000Z" },
+      { startsAt: "2026-12-13T23:00:00.000Z", endsAt: "2026-12-14T00:00:00.000Z" },
+    ] },
+  })
+})
+
+it("uses configured source URLs for pagination, linked details and the cultural API", async () => {
+  const agenda = "https://agenda.example.org/calendario/listado/"
+  const culture = "https://cultura.example.org/propuestas"
+  const event = "https://agenda.example.org/calendario/evento/feria/"
+  const venue = culture + "/museos-y-salas/museo/"
+  const proposal = venue + "#ccp-propuesta-32517"
+  jest.replaceProperty(config, "eventImportAgendaUrl", agenda)
+  jest.replaceProperty(config, "eventImportCapitalCulturalUrl", culture)
+  try {
+    const read = jest.fn(source({
+      [agenda]: card("../evento/feria/") + '<div class="em-pagination"><a class="next page-numbers" href="?pno=2">2</a></div>',
+      [agenda + "?pno=2"]: "",
+      [event]: fixture("agenda-fair.html"),
+      [culture]: `<section id="agenda"><a class="cci-card" href="${event}"></a><a class="cci-card" href="museos-y-salas/museo/#ccp-propuesta-32517"></a></section>`,
+      [venue]: fixture("culture-venue.html"),
+      [culture + "/wp-json/wp/v2/cc_propuesta/32517"]: fixture("culture-proposal.json"),
+    }))
+    const report = await importEvents(municipalSources(read))
+    expect(report.totals).toMatchObject({ found: 3, new: 2, duplicates: 1, updated: 0, rejected: 0 })
+    expect(report.previews.map((draft) => draft.event.originalUrl)).toEqual([event, proposal])
+    expect(read).toHaveBeenCalledWith(agenda + "?pno=2")
+    expect(read).toHaveBeenCalledWith(culture + "/wp-json/wp/v2/cc_propuesta/32517")
+  } finally {
+    jest.restoreAllMocks()
+  }
+})
+
+it.each(["http://agenda.example.org/", "https://user:pass@agenda.example.org/", "not-a-url"])(
+  "rejects an invalid URL for a configured municipal source (%s)",
+  (value) => {
+    jest.replaceProperty(config, "eventImportAgendaUrl", value)
+    try {
+      expect(() => municipalSources()).toThrow("EVENT_IMPORT_AGENDA_URL must be an absolute HTTPS URL")
+    } finally {
+      jest.restoreAllMocks()
+    }
+  },
+)
+
+it("reopens changed or removed drafts and retries unresolved geocoding", async () => {
+  const drafts = new Map<string, Draft>()
+  const store: ImportStore = {
+    find: async (_source, id) => drafts.get(id),
+    recent: async (_source, _since, exclude) => [...drafts.values()].filter((draft) => !exclude.includes(draft.event.externalId)),
+    checked: async () => {},
+    isDuplicate: async () => false,
+    save: async (draft) => { drafts.set(draft.event.externalId, JSON.parse(JSON.stringify(draft))) },
+  }
+  let events: SourceEvent[] = [fair()]
+  const adapter: EventSourceAdapter = {
+    id: "fixture",
+    list: async () => ({ events, warnings: [] }),
+    revisit: async () => "unavailable",
+  }
+  const geocode = jest.fn().mockResolvedValueOnce({ status: "error", failure: { reason: "timeout" } }).mockResolvedValue({ status: "ambiguous" })
+  expect((await importEvents([adapter], store, geocode)).totals.new).toBe(1)
+  expect(drafts.get("1601")?.issues).toContain("geocoding_error")
+  expect((await importEvents([adapter], store, geocode)).totals.updated).toBe(1)
+  expect((await importEvents([adapter], store, geocode)).totals.unchanged).toBe(1)
+  events = [{ ...fair(), status: "cancelled" }]
+  expect((await importEvents([adapter], store, geocode)).totals.updated).toBe(1)
+  expect(drafts.get("1601")?.issues).toContain("cancelled")
+  events = []
+  expect((await importEvents([adapter], store, geocode)).totals.updated).toBe(1)
+  expect(drafts.get("1601")).toMatchObject({ unavailable: true, reviewStatus: "pending" })
+})
+
+it.each([
+  { status: 200, body: "<main></main>", warning: "no events or listing format unrecognized", cancelled: false },
+  { status: 500, body: "", warning: "HTTP 500", cancelled: true },
+])("revisits stored event details after listing HTTP $status", async ({ status, body, warning, cancelled }) => {
+  const initial = agendaAdapter(source({
+    [agendaListing]: card(fairUrl),
+    [fairUrl]: fixture("agenda-fair.html"),
+  }), 3)
+  const { previews: [draft] } = await importEvents([initial])
+  const store: ImportStore = {
+    find: jest.fn(),
+    recent: jest.fn().mockResolvedValue([draft]),
+    checked: jest.fn(),
+    isDuplicate: jest.fn(),
+    save: jest.fn(),
+  }
+  const read = jest.fn(async (url: string) => {
+    if (url === agendaListing) return { status, body }
+    return cancelled
+      ? { status: 200, body: fixture("agenda-fair.html").replace("EventScheduled", "EventCancelled") }
+      : { status: 410, body: "" }
+  })
+
+  const result = await importEvents([agendaAdapter(read, 3)], store)
+
+  expect(read).toHaveBeenCalledWith(fairUrl)
+  expect(store.recent).toHaveBeenCalledWith(initial.id, expect.any(Date), [])
+  expect(store.save).toHaveBeenCalledWith(expect.objectContaining({
+    unavailable: !cancelled,
+    reviewStatus: "pending",
+    issues: expect.arrayContaining([cancelled ? "cancelled" : "source_unavailable"]),
+  }))
+  expect(result.sources[0]).toMatchObject({
+    found: 0,
+    reviewed: 1,
+    updated: 1,
+    warnings: [expect.stringContaining(warning)],
+  })
+})
+
+it("applies robots rules on a configured origin and blocks redirects to other domains", async () => {
+  const request = jest.spyOn(global, "fetch")
+    .mockResolvedValueOnce(new Response("User-agent: *\nDisallow: /evento/privado/"))
+    .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: "https://example.com/" } }))
+  try {
+    const listing = new URL("https://agenda.example.org/listado/")
+    const read = createMunicipalReader([listing])
+    await expect(read(new URL("/evento/privado/", listing).href)).rejects.toThrow("disallowed by robots.txt")
+    await expect(read(listing.href)).rejects.toThrow("unexpected municipal URL or redirect")
+    expect(request).toHaveBeenCalledTimes(2)
+  } finally {
+    request.mockRestore()
+  }
+})

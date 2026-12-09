@@ -112,7 +112,14 @@ export type ApproveImportedEventInput = z.infer<typeof approveImportedEventSchem
  *       type: object
  *       properties:
  *         event:
- *           $ref: '#/components/schemas/Event'
+ *           allOf:
+ *             - $ref: '#/components/schemas/Event'
+ *             - type: object
+ *               properties:
+ *                 importSnapshot:
+ *                   type: object
+ *                   nullable: true
+ *                   description: Latest municipal observation, including source fields and issues for review.
  *         possibleDuplicates:
  *           type: array
  *           items:

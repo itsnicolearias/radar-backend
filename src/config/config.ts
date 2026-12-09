@@ -57,6 +57,16 @@ export const config = {
   georefTimeoutMs: positiveEnvInteger(process.env.GEOREF_TIMEOUT_MS, 3000, 10000),
   georefRequestsPerMinute: positiveEnvInteger(process.env.GEOREF_REQUESTS_PER_MINUTE, 60, 600),
 
+  // Municipal event imports
+  eventImportAutoPublishSources: process.env.EVENT_IMPORT_AUTO_PUBLISH_SOURCES?.trim() ?? "",
+  eventImportCategoryMap: process.env.EVENT_IMPORT_CATEGORY_MAP?.trim() ?? "",
+  eventImportSourcesEnabled: process.env.EVENT_IMPORT_SOURCES_ENABLED === "true",
+  eventImportScheduleEnabled: process.env.EVENT_IMPORT_SCHEDULE_ENABLED === "true",
+  eventImportIntervalMinutes: positiveEnvInteger(process.env.EVENT_IMPORT_INTERVAL_MINUTES, 1440, 10080),
+  eventImportAgendaUrl: process.env.EVENT_IMPORT_AGENDA_URL?.trim(),
+  eventImportCapitalCulturalUrl: process.env.EVENT_IMPORT_CAPITAL_CULTURAL_URL?.trim(),
+  eventImportAgendaPages: positiveEnvInteger(process.env.EVENT_IMPORT_AGENDA_PAGES, 3, 10),
+
   // Redis
   redisUrl: process.env.REDIS_URL || "",
 

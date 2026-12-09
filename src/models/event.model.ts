@@ -24,7 +24,7 @@ class Event extends Model<EventAttributes, EventCreationAttributes> implements E
   declare locationSource: EventAttributes["locationSource"]
   declare latitude: number | null
   declare longitude: number | null
-  declare startDate: Date
+  declare startDate: Date | null
   declare endDate: Date | null
   declare isPublic: boolean
   declare maxAttendees: number | null
@@ -40,6 +40,11 @@ class Event extends Model<EventAttributes, EventCreationAttributes> implements E
   declare lastVerifiedAt: Date | null
   declare ticketUrl: string | null
   declare currency: string | null
+  declare scheduleType: EventAttributes["scheduleType"]
+  declare schedule: EventAttributes["schedule"]
+  declare importManualFields: string[] | null
+  declare importSnapshot: unknown
+  declare importCheckedAt: Date | null
 
   public readonly createdAt!: Date
   public readonly updatedAt!: Date
@@ -107,7 +112,6 @@ Event.init(
     },
     startDate: {
       type: DataTypes.DATE,
-      allowNull: false,
       field: "start_date",
     },
     endDate: {
@@ -134,6 +138,11 @@ Event.init(
       type: DataTypes.STRING,
       allowNull: true,
     },
+    scheduleType: { type: DataTypes.STRING(16) },
+    schedule: { type: DataTypes.JSONB },
+    importManualFields: { type: DataTypes.JSONB },
+    importSnapshot: { type: DataTypes.JSONB },
+    importCheckedAt: { type: DataTypes.DATE },
     sourceType: {
       type: DataTypes.STRING(10),
       validate: { isIn: [[...EVENT_SOURCE_TYPES]] },
@@ -183,6 +192,7 @@ Event.init(
   {
     sequelize,
     tableName: "events",
+    defaultScope: { attributes: { exclude: ["importSnapshot", "importCheckedAt", "importManualFields"] } },
     timestamps: true,
     underscored: true,
   },

@@ -61,10 +61,31 @@ import { venueNameSchema } from "./place.schema";
  *         startDate:
  *           type: string
  *           format: date-time
+ *           nullable: true
+ *           description: An imported draft can await date and time confirmation.
  *         endDate:
  *           type: string
  *           format: date-time
  *           nullable: true
+ *         scheduleType:
+ *           type: string
+ *           enum: [continuous, daily, specific, unknown]
+ *           nullable: true
+ *         schedule:
+ *           type: object
+ *           nullable: true
+ *           properties:
+ *             timezone: { type: string }
+ *             startDay: { type: string, format: date, nullable: true }
+ *             endDay: { type: string, format: date, nullable: true }
+ *             sourceText: { type: string, nullable: true }
+ *             sessions:
+ *               type: array
+ *               items:
+ *                 type: object
+ *                 properties:
+ *                   startsAt: { type: string, format: date-time }
+ *                   endsAt: { type: string, format: date-time }
  *         isPublic:
  *           type: boolean
  *         maxAttendees:

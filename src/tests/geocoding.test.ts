@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import request from "supertest"
 import app from "../app"
 import { config } from "../config/config"
+import User from "../models/user.model"
 import { GeorefProvider } from "../services/geocoding/georef.provider"
 import { generateToken } from "../utils/jwt"
 import { georefAddress } from "./fixtures/georef"
@@ -20,6 +21,7 @@ const resolve = (placeId: string) =>
 const json = (rows: unknown[]) => Response.json({ direcciones: rows })
 
 beforeEach(() => {
+  jest.spyOn(User, "findByPk").mockResolvedValue(User.build())
   jest.replaceProperty(config, "georefEnabled", true)
   jest.replaceProperty(config, "geocodingProvider", "georef")
 })

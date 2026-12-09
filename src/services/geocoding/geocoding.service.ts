@@ -38,7 +38,7 @@ function searchResponse(results: GeocodedPlace[]) {
   return { status, results }
 }
 
-export async function searchPlaces(query: PlaceSearch) {
+export async function searchPlaces(query: PlaceSearch, { preserveFailure = false } = {}) {
   const provider = activeProvider()
   const supportsGeoref = (!query.countryCode || query.countryCode === "AR") && query.kind !== "venue"
   if (provider === georef) return searchResponse(supportsGeoref ? await georef.search(query) : [])
@@ -54,6 +54,9 @@ export async function searchPlaces(query: PlaceSearch) {
       ![429, 502, 503, 504].includes(error.output.statusCode)
     )
       throw error
+    const fallback = await georef.search(query)
+    if (preserveFailure && !fallback.length) throw error
+    return searchResponse(fallback)
   }
   return searchResponse(await georef.search(query))
 }
