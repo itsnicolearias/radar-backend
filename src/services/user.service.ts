@@ -1,4 +1,5 @@
 import { badRequest, notFound } from "../utils/errors"
+import { config } from "../config/config"
 import type { UpdateLocationInput, UpdateUserInput, ToggleVisibilityInput } from "../schemas/user.schema"
 import Profile from "../models/profile.model"
 import User from "../models/user.model"
@@ -70,7 +71,7 @@ export const updateUser = async (userId: string, data: UpdateUserInput) => {
       fields: ["firstName", "lastName", "displayName", "birthDate", "invisibleMode"],
     })
 
-    if (user.isVerified && user.displayName && !user.isVisible) {
+    if ((user.isVerified || config.radarAllowUnverifiedUsers) && user.displayName && !user.isVisible) {
       await user.update({ isVisible: true })
     }
 

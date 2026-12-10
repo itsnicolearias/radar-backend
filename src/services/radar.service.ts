@@ -1,4 +1,5 @@
 import { Op } from "sequelize";
+import { config } from "../config/config";
 import { Profile, User, sequelize } from "../models";
 import type { IRadarUserResponse } from "../interfaces/radar.interface";
 import { geoQuerySchema, type GeoQueryInput } from "../schemas/geo.schema";
@@ -21,7 +22,7 @@ export const getNearbyUsers = async (
     where: {
       userId: { [Op.ne]: userId },
       accountType: "personal",
-      isVerified: true,
+      ...(!config.radarAllowUnverifiedUsers && { isVerified: true }),
       isVisible: true,
       invisibleMode: false,
       lastLatitude: { [Op.between]: [-90, 90] },
