@@ -1,5 +1,6 @@
 import { DataTypes, Model, HasOneGetAssociationMixin, HasOneSetAssociationMixin, HasManyGetAssociationsMixin, BelongsToManyGetAssociationsMixin } from "sequelize"
 import type { ModelStatic } from "sequelize"
+import { ACCOUNT_TYPES } from "../constants/account.constants"
 import sequelize from "../config/sequelize"
 import type { UserAttributes, UserCreationAttributes } from "../interfaces/user.interface"
 import type Profile from "./profile.model"
@@ -13,7 +14,8 @@ class User extends Model<UserAttributes, UserCreationAttributes> implements User
   public firstName!: string
   public lastName!: string
   public email!: string
-  public passwordHash!: string
+  declare accountType: UserAttributes["accountType"]
+  public passwordHash!: string | null
   public birthDate!: Date | null
   public displayName!: string | null
   public emailVerificationToken!: string | null
@@ -89,9 +91,16 @@ User.init(
         isEmail: true,
       },
     },
+    accountType: {
+      type: DataTypes.STRING(16),
+      allowNull: false,
+      defaultValue: "personal",
+      validate: { isIn: [[...ACCOUNT_TYPES]] },
+      field: "account_type",
+    },
     passwordHash: {
       type: DataTypes.STRING(255),
-      allowNull: false,
+      allowNull: true,
       field: "password_hash",
     },
     birthDate: {
@@ -155,6 +164,7 @@ User.init(
     tableName: "users",
     timestamps: true,
     underscored: true,
+    scopes: { personal: { where: { accountType: "personal" } } },
   }
 )
 

@@ -1,98 +1,69 @@
-import { User, Profile } from "../models"
-import sequelize, { Op } from "sequelize"
-import type { GetNearbyUsersInput } from "../schemas/radar.schema"
-import { badRequest } from "@hapi/boom"
-import EventService from "./event.service"
-import SignalService from "./signal.service"
-import type { IRadarUserResponse } from "../interfaces/radar.interface"
-import { getUserById } from "./user.service"
+import { Op } from "sequelize";
+import { config } from "../config/config";
+import { Profile, User, sequelize } from "../models";
+import type { IRadarUserResponse } from "../interfaces/radar.interface";
+import { geoQuerySchema, type GeoQueryInput } from "../schemas/geo.schema";
+import { decimalToNumber } from "../utils/decimal";
+import { validationError } from "../utils/errors";
+import EventService from "./event.service";
+import SignalService from "./signal.service";
+import { assertSearchRadius } from "./subscription-radius.service";
 
-export const getNearbyUsers = async (userId: string, data: GetNearbyUsersInput): Promise<IRadarUserResponse[]> => {
-  try {
-    const { radius } = data
+export const getNearbyUsers = async (
+  userId: string,
+  { latitude, longitude, radius }: GeoQueryInput
+): Promise<IRadarUserResponse[]> => {
+  const origin = sequelize.cast(sequelize.fn("ST_MakePoint", longitude, latitude), "geography");
+  const position = sequelize.cast(
+    sequelize.fn("ST_MakePoint", sequelize.col("last_longitude"), sequelize.col("last_latitude")),
+    "geography"
+  );
+  const nearbyUsers = await User.findAll({
+    where: {
+      userId: { [Op.ne]: userId },
+      accountType: "personal",
+      ...(!config.radarAllowUnverifiedUsers && { isVerified: true }),
+      isVisible: true,
+      invisibleMode: false,
+      lastLatitude: { [Op.between]: [-90, 90] },
+      lastLongitude: { [Op.between]: [-180, 180] },
+      [Op.and]: sequelize.where(sequelize.fn("ST_DWithin", origin, position, radius), true),
+    },
+    include: [{
+      model: Profile,
+      as: "Profile",
+      attributes: ["photoUrl", "bio", "age", "interests", "province", "showAge", "showLocation"],
+    }],
+    attributes: {
+      exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName"],
+      include: [[sequelize.fn("ST_Distance", origin, position), "distance"]],
+    },
+    order: [[sequelize.col("distance"), "ASC"], ["userId", "ASC"]],
+    limit: 50,
+  });
 
-    const logguedUser = await getUserById(userId);
+  return nearbyUsers.map((user) => ({
+    ...user.get({ plain: true }),
+    lastLatitude: decimalToNumber(user.lastLatitude),
+    lastLongitude: decimalToNumber(user.lastLongitude),
+  })) as unknown as IRadarUserResponse[];
+};
 
-    const latitude = logguedUser.lastLatitude
-    const longitude = logguedUser.lastLongitude
-
-    const nearbyUsers = await User.findAll({
-      where: {
-        userId: { [Op.ne]: userId },
-        isVerified: true,
-        isVisible: true,
-        invisibleMode: false,
-        lastLatitude: { [Op.ne]: null } as unknown as number,
-        lastLongitude: { [Op.ne]: null } as unknown as number,
-        // Spatial filter using parameterized functions
-        [Op.and]: [
-          sequelize.where(
-            sequelize.fn(
-              'ST_DWithin',
-              sequelize.cast(
-                sequelize.fn('ST_MakePoint', longitude, latitude),
-                'geography'
-              ),
-              sequelize.cast(
-                sequelize.fn('ST_MakePoint', sequelize.col('last_longitude'), sequelize.col('last_latitude')),
-                'geography'
-              ),
-              radius
-            ),
-            true
-          )
-        ],
-      },
-      include: [
-        {
-          model: Profile,
-          as: "Profile",
-          attributes: ["photoUrl", "bio", "age", "interests", "province", "showAge", "showLocation"],
-        },
-      ],
-      attributes: {
-        exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName"],
-        include: [
-          [
-            sequelize.fn(
-              'ST_Distance',
-              sequelize.cast(
-                sequelize.fn('ST_MakePoint', longitude, latitude),
-                'geography'
-              ),
-              sequelize.cast(
-                sequelize.fn('ST_MakePoint', sequelize.col('last_longitude'), sequelize.col('last_latitude')),
-                'geography'
-              )
-            ),
-            'distance',
-          ],
-        ],
-      },
-      order: [[sequelize.literal('distance'), 'ASC']],
-      limit: 50,
-    })
-
-    return nearbyUsers as unknown as IRadarUserResponse[];
-  } catch (error) {
-    throw badRequest(error);
+export const getNearbyAll = async (userId: string, query: unknown) => {
+  const parsed = geoQuerySchema.safeParse(query);
+  if (!parsed.success) {
+    throw validationError(parsed.error.issues.map(({ path, message }) =>
+      `${path.join(".")}: ${message}`
+    ).join(", "));
   }
-}
+  const geo = parsed.data;
+  await assertSearchRadius(geo.radius, userId);
 
-export const getNearbyAll = async (userId: string, data: GetNearbyUsersInput) => {
-  try {
-    const [users, events, signals] = await Promise.all([
-      getNearbyUsers(userId, data),
-      EventService.getNearbyEvents(data),
-      SignalService.getNearbySignals(data, userId),
-    ]);
+  const [users, events, signals] = await Promise.all([
+    getNearbyUsers(userId, geo),
+    EventService.getNearbyEvents(geo, userId),
+    SignalService.getNearbySignals(geo),
+  ]);
 
-    return {
-      users,
-      events,
-      signals,
-    };
-  } catch (error) {
-    throw badRequest(error);
-  }
+  return { users, events, signals };
 };

@@ -516,8 +516,8 @@ This document provides a comprehensive reference for all the API endpoints, incl
 
 ### GET /nearby
 
-- **Description:** Get nearby users, events, and signals
-- **Request Query:** `latitude: number`, `longitude: number`, `radius: number`
+- **Description:** Get nearby users, events, and signals from the requested location. See [BE-02](BE-02-visibilidad-eventos.md) for event visibility and plan limits.
+- **Request Query:** `latitude: number`, `longitude: number`, `radius?: number` (meters, default 1000)
 - **Response Type:** `IRadarNearbyResponse`
   ```json
   {

@@ -1,4 +1,4 @@
-import { TEvent as IEventResponse } from "./event.interface"
+import type { EventAttributes } from "./event.interface"
 import { ISignalResponse } from "./signal.interface"
 
 export interface IRadarUserProfile {
@@ -25,6 +25,6 @@ export interface IRadarUserResponse {
 
 export interface IRadarNearbyResponse {
   users: IRadarUserResponse[]
-  events: IEventResponse[]
+  events: (EventAttributes & { distance?: number })[]
   signals: ISignalResponse[]
 }

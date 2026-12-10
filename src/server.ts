@@ -5,11 +5,14 @@ import { initializeSocket, setSocketIo } from "./config/socket"
 import { connectRedis } from "./config/redis"
 import logger from "./utils/logger"
 import { config } from "./config/config"
+import { startEventImportScheduler } from "./services/event-import/event-import.scheduler"
 
 const httpServer = http.createServer(app)
 
 const io = initializeSocket(httpServer);
 setSocketIo(io);
+
+let stopEventImport: ReturnType<typeof startEventImportScheduler>
 
 const startServer = async () => {
   try {
@@ -26,6 +29,7 @@ const startServer = async () => {
     httpServer.listen(config.port, () => {
       logger.info(`Server is running on port ${config.port}`)
       logger.info(`Environment: ${config.env}`)
+      stopEventImport = startEventImportScheduler()
     })
   } catch (error) {
     logger.error("Unable to start server:", error)
@@ -38,6 +42,7 @@ process.on("SIGTERM", async () => {
   httpServer.close(() => {
     logger.info("HTTP server closed")
   })
+  await stopEventImport?.()
   await sequelize.close()
   process.exit(0)
 })

@@ -4,19 +4,12 @@ import { sequelize } from '../models';
 import { QueryTypes } from 'sequelize';
 import boom, { badRequest } from '@hapi/boom';
 import type { ISignalResponse } from '../interfaces/signal.interface';
-import { GetNearbyUsersInput } from '../schemas/radar.schema';
-import { getUserById } from './user.service';
+import type { GeoQueryInput } from '../schemas/geo.schema';
 
 class SignalService {
-  async getNearbySignals(data: GetNearbyUsersInput, userId: string): Promise<ISignalResponse[]> {
+  async getNearbySignals({ latitude, longitude, radius }: GeoQueryInput): Promise<ISignalResponse[]> {
     try {
-      const { radius } = data;
       const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-
-      const logguedUser = await getUserById(userId);
-
-      const latitude = logguedUser.lastLatitude
-      const longitude = logguedUser.lastLongitude
 
       const sql = `
         SELECT
@@ -40,7 +33,7 @@ class SignalService {
           WHERE created_at >= :since
           GROUP BY sender_id
         ) latest ON latest.sender_id = s.sender_id AND latest.max_created_at = s.created_at
-        WHERE ST_DWithin(
+        WHERE u.account_type = 'personal' AND ST_DWithin(
           ST_MakePoint(:lng, :lat)::geography,
           ST_MakePoint(u.last_longitude, u.last_latitude)::geography,
           :radius
@@ -67,7 +60,7 @@ class SignalService {
 
   async createSignal(senderId: string, note?: string) {
     try {
-      const user = await User.findByPk(senderId);
+      const user = await User.scope("personal").findByPk(senderId);
       if (!user) {
         throw boom.notFound('User not found');
       }
@@ -93,6 +86,7 @@ class SignalService {
         {
           model: User,
           as: 'Sender',
+          where: { accountType: 'personal' },
           attributes: ['userId', 'displayName'],
         },
       ],

@@ -11,7 +11,7 @@ module.exports = {
         features: JSON.stringify({
           signalLimit: 1,
           filterRangeKm: 10,
-          canCreateEvents: false,
+          canCreateEvents: true,
         }),
         is_active: true,
         created_at: new Date(),

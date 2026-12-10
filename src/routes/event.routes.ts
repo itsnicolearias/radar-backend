@@ -1,13 +1,18 @@
 import { Router } from "express";
 import eventController from "../controllers/event.controller";
-import { validate } from "../middlewares/validation.middleware";
-import {
-  createEventSchema,
-  updateEventSchema,
-} from "../schemas/event.schema";
+import { eventIdSchema } from "../schemas/event.schema";
+import { badRequest } from "../utils/errors";
+import { geocodedEventRateLimit } from "../middlewares/place-rate-limit.middleware";
 import { authenticate } from "../middlewares/auth.middleware";
 
 const router = Router();
+
+router.param("eventId", (_req, _res, next, eventId) => {
+  if (!eventIdSchema.safeParse(eventId).success) {
+    return next(badRequest("eventId must be a UUID"));
+  }
+  return next();
+});
 
 /**
  * @swagger
@@ -30,58 +35,108 @@ const router = Router();
  *           application/json:
  *             schema:
  *               $ref: '#/components/schemas/Event'
- *       400:
- *         description: Bad request
+ *       422:
+ *         description: Invalid event data
  *   get:
- *      summary: Get all api/events
- *      tags: [Events]
- *      parameters:
- *          - in: query
- *            name: page
- *            schema:
- *              type: integer
- *            description: The page number to return
- *          - in: query
- *            name: limit
- *            schema:
- *              type: integer
- *            description: The number of items to return
- *          - in: query
- *            name: all
- *            schema:
- *              type: boolean
- *            description: Whether to return all items
- *      responses:
- *          200:
- *              description: A list of api/events
- *              content:
- *                  application/json:
- *                      schema:
- *                          type: object
- *                          properties:
- *                              rows:
- *                                  type: array
- *                                  items:
- *                                      $ref: '#/components/schemas/Event'
- *                              count:
- *                                  type: integer
- *                                  example: 1
- *
- *
+ *     summary: List upcoming and in-progress events
+ *     description: Public events are available to everyone. A valid token also includes the organizer's private events. Results are ordered by distance then event ID when geographic filters are supplied, and by event ID otherwise.
+ *     security:
+ *       - {}
+ *       - bearerAuth: []
+ *     tags: [Events]
+ *     parameters:
+ *       - in: query
+ *         name: latitude
+ *         description: Origin latitude. Supply latitude, longitude and radius together.
+ *         schema:
+ *           type: number
+ *           minimum: -90
+ *           maximum: 90
+ *       - in: query
+ *         name: longitude
+ *         description: Origin longitude. Supply latitude, longitude and radius together.
+ *         schema:
+ *           type: number
+ *           minimum: -180
+ *           maximum: 180
+ *       - in: query
+ *         name: radius
+ *         description: Radius in meters. The caller's subscription limits the radius, with the Free limit for anonymous callers.
+ *         schema:
+ *           type: number
+ *           minimum: 0
+ *           exclusiveMinimum: true
+ *           maximum: 50000
+ *       - in: query
+ *         name: category
+ *         description: Exact category filter.
+ *         schema:
+ *           type: string
+ *           minLength: 1
+ *           maxLength: 255
+ *       - in: query
+ *         name: page
+ *         schema:
+ *           type: integer
+ *           minimum: 1
+ *           default: 1
+ *       - in: query
+ *         name: limit
+ *         schema:
+ *           type: integer
+ *           minimum: 1
+ *           default: 10
+ *       - in: query
+ *         name: all
+ *         description: Return a filtered array without pagination when true.
+ *         schema:
+ *           type: boolean
+ *           default: false
+ *     responses:
+ *       200:
+ *         description: Filtered events and total matching count when paginated, or a filtered array for all=true.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               oneOf:
+ *                 - type: object
+ *                   required: [rows, count]
+ *                   properties:
+ *                     rows:
+ *                       type: array
+ *                       items:
+ *                         $ref: '#/components/schemas/Event'
+ *                     count:
+ *                       type: integer
+ *                 - type: array
+ *                   items:
+ *                     $ref: '#/components/schemas/Event'
+ *       400:
+ *         description: Invalid query parameters or incomplete geographic filters.
+ *       401:
+ *         description: Invalid authorization token.
+ *       403:
+ *         description: The radius exceeds the subscription plan limit.
  */
 router.post(
   "/",
   authenticate,
-  validate(createEventSchema),
+  geocodedEventRateLimit,
   eventController.create
 );
-router.get("/", eventController.findAll);
+router.get(
+  "/",
+  (req, res, next) => req.headers.authorization === undefined
+    ? next()
+    : authenticate(req, res, next),
+  eventController.findAll
+);
 
 /**
  * @swagger
  * /api/events/{eventId}:
  *   get:
- *     summary: Get an event by id
+ *     summary: Get a visible event by ID
  *     tags: [Events]
  *     parameters:
  *       - in: path
@@ -100,8 +155,40 @@ router.get("/", eventController.findAll);
  *               $ref: '#/components/schemas/Event'
  *       404:
  *         description: The event was not found
+ *   put:
+ *     summary: Partially update an owned event
+ *     tags: [Events]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: eventId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             description: A subset of event fields. If changing location, supply one complete location variant from CreateEvent. Provided dates are validated against stored dates.
+ *     responses:
+ *       200:
+ *         description: The updated event
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Event'
+ *       403:
+ *         description: The requester does not own this public event
+ *       404:
+ *         description: Event not found
+ *       422:
+ *         description: Invalid event data
  *   delete:
- *     summary: Delete an event
+ *     summary: Delete an owned event
  *     tags: [Events]
  *     parameters:
  *       - in: path
@@ -112,12 +199,8 @@ router.get("/", eventController.findAll);
  *           format: uuid
  *         description: The event id
  *     responses:
- *       200:
- *         description: The event description by id
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/Event'
+ *       204:
+ *         description: The event was deleted
  *       404:
  *         description: The event was not found
  */
@@ -125,7 +208,7 @@ router.get("/:eventId", authenticate, eventController.findById);
 router.put(
   "/:eventId",
   authenticate,
-  validate(updateEventSchema),
+  geocodedEventRateLimit,
   eventController.update
 );
 router.delete("/:eventId", authenticate, eventController.delete);
@@ -182,13 +265,7 @@ router.delete("/:eventId", authenticate, eventController.delete);
  *         description: The event id
  *     responses:
  *       200:
- *         description: A list of interested users
- *         content:
- *           application/json:
- *             schema:
- *               type: array
- *               items:
- *                 $ref: '#/components/schemas/User'
+ *         description: Event with its InterestedUsers association
  *       404:
  *         description: The event was not found
  */

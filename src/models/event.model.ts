@@ -1,40 +1,50 @@
-import { DataTypes, Model, Optional, BelongsToGetAssociationMixin, BelongsToManyGetAssociationsMixin } from "sequelize"
+import { DataTypes, Model, BelongsToGetAssociationMixin, BelongsToManyGetAssociationsMixin } from "sequelize"
 import sequelize from "../config/sequelize"
-type ModelsMap = Record<string, import('sequelize').ModelStatic<import('sequelize').Model<Record<string, unknown>, Record<string, unknown>>>>;
+import { EVENT_PUBLICATION_STATUSES, EVENT_SOURCE_TYPES } from "../constants/event.constants"
+import { decimalToNumber } from "../utils/decimal"
 import type User from "./user.model"
 
-interface EventAttributes {
-  eventId: string
-  userId: string
-  title: string
-  description?: string
-  location?: string
-  latitude?: number
-  longitude?: number
-  startDate: Date
-  endDate?: Date
-  isPublic: boolean
-  maxAttendees?: number
-  price?: number
-  category?: string
-}
+import type { EventAttributes, EventCreationAttributes } from "../interfaces/event.interface"
 
-type EventCreationAttributes = Optional<EventAttributes, "eventId">
+type ModelsMap = Record<string, import("sequelize").ModelStatic<import("sequelize").Model<Record<string, unknown>, Record<string, unknown>>>>;
 
 class Event extends Model<EventAttributes, EventCreationAttributes> implements EventAttributes {
-  public eventId!: string
-  public userId!: string
-  public title!: string
-  public description?: string
-  public location?: string
-  public latitude!: number
-  public longitude!: number
-  public startDate!: Date
-  public endDate?: Date
-  public isPublic!: boolean
-  public maxAttendees?: number
-  public price?: number
-  public category?: string
+  declare eventId: string
+  declare userId: string
+  declare title: string
+  declare description: string | null
+  declare location: string | null
+  declare venueName: string | null
+  declare city: string | null
+  declare province: string | null
+  declare countryCode: string | null
+  declare placeId: string | null
+  declare geocodingProvider: string | null
+  declare timezone: string | null
+  declare locationSource: EventAttributes["locationSource"]
+  declare latitude: number | null
+  declare longitude: number | null
+  declare startDate: Date | null
+  declare endDate: Date | null
+  declare isPublic: boolean
+  declare maxAttendees: number | null
+  declare price: number | null
+  declare category: string | null
+  declare sourceType: EventAttributes["sourceType"]
+  declare sourceName: string | null
+  declare sourceUrl: string | null
+  declare externalId: string | null
+  declare organizerName: string | null
+  declare publicationStatus: EventAttributes["publicationStatus"]
+  declare imageUrl: string | null
+  declare lastVerifiedAt: Date | null
+  declare ticketUrl: string | null
+  declare currency: string | null
+  declare scheduleType: EventAttributes["scheduleType"]
+  declare schedule: EventAttributes["schedule"]
+  declare importManualFields: string[] | null
+  declare importSnapshot: unknown
+  declare importCheckedAt: Date | null
 
   public readonly createdAt!: Date
   public readonly updatedAt!: Date
@@ -80,15 +90,28 @@ Event.init(
     location: {
       type: DataTypes.STRING(150),
     },
+    venueName: { type: DataTypes.STRING(150) },
+    city: { type: DataTypes.STRING(100) },
+    province: { type: DataTypes.STRING(100) },
+    countryCode: { type: DataTypes.STRING(2) },
+    placeId: { type: DataTypes.STRING(512) },
+    geocodingProvider: { type: DataTypes.STRING(50) },
+    timezone: { type: DataTypes.STRING(100) },
+    locationSource: { type: DataTypes.STRING(12) },
     latitude: {
       type: DataTypes.DECIMAL(10, 7),
+      get() {
+        return decimalToNumber(this.getDataValue("latitude"));
+      },
     },
     longitude: {
       type: DataTypes.DECIMAL(10, 7),
+      get() {
+        return decimalToNumber(this.getDataValue("longitude"));
+      },
     },
     startDate: {
       type: DataTypes.DATE,
-      allowNull: false,
       field: "start_date",
     },
     endDate: {
@@ -107,15 +130,69 @@ Event.init(
     },
     price: {
       type: DataTypes.DECIMAL(10, 2),
+      get() {
+        return decimalToNumber(this.getDataValue("price"));
+      },
     },
     category: {
       type: DataTypes.STRING,
       allowNull: true,
     },
+    scheduleType: { type: DataTypes.STRING(16) },
+    schedule: { type: DataTypes.JSONB },
+    importManualFields: { type: DataTypes.JSONB },
+    importSnapshot: { type: DataTypes.JSONB },
+    importCheckedAt: { type: DataTypes.DATE },
+    sourceType: {
+      type: DataTypes.STRING(10),
+      validate: { isIn: [[...EVENT_SOURCE_TYPES]] },
+      field: "source_type",
+      allowNull: false,
+      defaultValue: "user",
+    },
+    sourceName: {
+      type: DataTypes.STRING(150),
+      field: "source_name",
+    },
+    sourceUrl: {
+      type: DataTypes.TEXT,
+      field: "source_url",
+    },
+    externalId: {
+      type: DataTypes.STRING(255),
+      field: "external_id",
+    },
+    organizerName: {
+      type: DataTypes.STRING(150),
+      field: "organizer_name",
+    },
+    publicationStatus: {
+      type: DataTypes.STRING(10),
+      validate: { isIn: [[...EVENT_PUBLICATION_STATUSES]] },
+      field: "publication_status",
+      allowNull: false,
+      defaultValue: "published",
+    },
+    imageUrl: {
+      type: DataTypes.TEXT,
+      field: "image_url",
+    },
+    lastVerifiedAt: {
+      type: DataTypes.DATE,
+      field: "last_verified_at",
+    },
+    ticketUrl: {
+      type: DataTypes.TEXT,
+      field: "ticket_url",
+    },
+    currency: {
+      type: DataTypes.STRING(3),
+    },
   },
   {
     sequelize,
     tableName: "events",
+    defaultScope: { attributes: { exclude: ["importSnapshot", "importCheckedAt", "importManualFields"] } },
     timestamps: true,
     underscored: true,
   },
