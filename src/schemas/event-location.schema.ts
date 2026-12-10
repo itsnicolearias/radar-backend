@@ -24,7 +24,7 @@ const manual = legacy.extend({
   locationConfirmed: z.literal(true),
   city: localitySchema,
   province: localitySchema,
-  countryCode: eventLocationFields.shape.countryCode.unwrap(),
+  countryCode: eventLocationFields.shape.countryCode,
   timezone: timezoneSchema,
 })
 const geocoded = z.strictObject({

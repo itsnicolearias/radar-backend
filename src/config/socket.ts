@@ -6,6 +6,15 @@ import { User } from "../models"
 import logger from "../utils/logger"
 import { getNearbyAll } from "../services/radar.service"
 import { config } from "./config"
+import { sendMessageSchema } from "../schemas/message.schema"
+import { sendMessage } from "../services/message.service"
+import type { IMessageResponse } from "../interfaces/message.interface"
+import { handleError, validationError } from "../utils/errors"
+
+type MessageAcknowledgement = (_result:
+  | { success: true; data: IMessageResponse }
+  | { success: false; statusCode: number; message: string }
+) => void
 
 export interface SocketUser {
   userId: string
@@ -50,7 +59,7 @@ export const initializeSocket = (httpServer: HTTPServer): SocketIOServer => {
   })
 
   io.on("connection", (socket: any) => {
-    const userId = socket.user.userId
+    const userId: string = socket.user.userId.toLowerCase()
     logger.info(`User connected: ${userId}`)
 
     userSockets.set(userId, socket.id)
@@ -102,16 +111,19 @@ export const initializeSocket = (httpServer: HTTPServer): SocketIOServer => {
       }
     })
 
-    socket.on("send-message", (data: { receiverId: string; content: string }) => {
-      logger.debug(`Message from ${userId} to ${data.receiverId}`)
+    socket.on("send-message", async (data: unknown, ack?: MessageAcknowledgement) => {
+      try {
+        const input = sendMessageSchema.safeParse(data)
+        if (!input.success) throw validationError(input.error.issues.map(({ message }) => message).join(", "))
 
-      const receiverSocketId = userSockets.get(data.receiverId)
-      if (receiverSocketId) {
-        io.to(receiverSocketId).emit("new-message", {
-          senderId: userId,
-          content: data.content,
-          timestamp: new Date(),
-        })
+        const message = await sendMessage(userId, input.data)
+        emitNewMessage(message, io)
+        if (typeof ack === "function") ack({ success: true, data: message })
+      } catch (error) {
+        const response = handleError(error as Error)
+        const failure = { success: false as const, statusCode: response.output.statusCode, message: response.message }
+        if (typeof ack === "function") ack(failure)
+        else socket.emit("message-error", failure)
       }
     })
 
@@ -187,5 +199,19 @@ export const getSocketIo = (): SocketIOServer => {
 export const setSocketIo = (newIo: SocketIOServer): void => {
   io = newIo;
 };
+
+export const emitNewMessage = (message: IMessageResponse, socketServer = io): void => {
+  socketServer?.to(`user:${message.receiverId}`).emit("new-message", {
+    ...message,
+    timestamp: message.createdAt,
+  })
+  if (message.Signal) {
+    socketServer?.to(`user:${message.Signal.senderId}`).emit("signal:reply", {
+      fromUser: message.senderId,
+      messagePreview: message.content,
+      signalId: message.Signal.signalId,
+    })
+  }
+}
 
 export default { initializeSocket, getSocketIo, setSocketIo };

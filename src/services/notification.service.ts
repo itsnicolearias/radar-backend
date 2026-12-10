@@ -1,4 +1,5 @@
 import { badRequest } from "@hapi/boom"
+import type { Transaction } from "sequelize"
 import { Notification, Profile, User } from "../models"
 import type { MarkNotificationsAsReadInput } from "../schemas/notification.schema"
 import type {
@@ -6,14 +7,19 @@ import type {
   NotificationType,
 } from "../interfaces/notification.interface"
 
-export const createNotification = async (userId: string, type: NotificationType, message: string): Promise<INotificationResponse> => {
+export const createNotification = async (
+  userId: string,
+  type: NotificationType,
+  message: string,
+  transaction?: Transaction,
+): Promise<INotificationResponse> => {
   try {
     const notification = await Notification.create({
       userId,
       type,
       message,
       isRead: false,
-    })
+    }, { transaction })
 
     return {
       notificationId: notification.notificationId,

@@ -48,7 +48,8 @@ router.get(
  * @swagger
  * /api/messages:
  *   post:
- *     summary: Create a new message
+ *     summary: Send a message
+ *     description: Starts or continues the direct chat with the recipient. Friendship is optional.
  *     tags: [Messages]
  *     security:
  *       - bearerAuth: []
@@ -57,10 +58,15 @@ router.get(
  *       content:
  *         application/json:
  *           schema:
- *              $ref: '#/components/schemas/Message'
+ *             type: object
+ *             required: [receiverId, content]
+ *             properties:
+ *               receiverId: { type: string, format: uuid }
+ *               content: { type: string, minLength: 1, maxLength: 5000 }
+ *               signalId: { type: string, format: uuid }
  *     responses:
- *       200:
- *         description: Message created successful
+ *       201:
+ *         description: Message sent
  *         content:
  *           application/json:
  *             schema:
@@ -70,12 +76,11 @@ router.get(
  *                   type: boolean
  *                   example: true
  *                 data:
- *                   type: object
- *                   properties:
- *                     messages:
- *                       $ref: '#/components/schemas/Message'
- *                     token:
- *                       type: string
+ *                   $ref: '#/components/schemas/Message'
+ *       400:
+ *         description: Invalid recipient or signal reply
+ *       422:
+ *         description: Invalid message data
  *       401:
  *         description: Invalid credentials
  *         content:

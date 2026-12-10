@@ -1,9 +1,7 @@
 import type { Response, NextFunction } from 'express';
 import type { AuthRequest } from '../middlewares/auth.middleware';
 import * as messageService from '../services/message.service';
-import { createNotification } from '../services/notification.service';
-import { NotificationType } from '../interfaces/notification.interface';
-import { getSocketIo } from '../config/socket';
+import { emitNewMessage } from '../config/socket';
 import type {
   SendMessageInput,
   MarkAsReadInput,
@@ -17,23 +15,7 @@ export const sendMessage = async (req: AuthRequest, res: Response, next: NextFun
 
     const message = await messageService.sendMessage(sender.userId, data);
 
-    if (message.Signal) {
-      const io = getSocketIo();
-      const notificationMessage = `${sender.firstName} has replied to your signal.`;
-
-      await createNotification(
-        message.Signal.senderId,
-        NotificationType.SIGNAL_REPLY,
-        notificationMessage,
-      );
-
-      io.to(message.Signal.senderId).emit('signal:reply', {
-        fromUser: sender.userId,
-        messagePreview: message.content,
-        signalId: message.Signal.signalId,
-      });
-    }
-
+    emitNewMessage(message);
     res.status(201).json({
       success: true,
       data: message,
