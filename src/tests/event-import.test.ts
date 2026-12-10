@@ -32,15 +32,64 @@ it("prioritizes JSON-LD and reads missing fields from the municipal detail", () 
   })
 })
 
-it("preserves a continuous interval and sends daily hours for review", () => {
+it("keeps ambiguous date ranges and expands explicit visiting days", () => {
   const event = { ...fair(), start: "2026-12-08T20:00", end: "2026-12-10T09:00" }
   expect(normalizeEvent({ ...event, timing: "continuous" })).toMatchObject({
     startsAt: "2026-12-08T23:00:00.000Z", endsAt: "2026-12-10T12:00:00.000Z",
   })
   expect(normalizeEvent(event)).toMatchObject({ startsAt: "2026-12-08T23:00:00.000Z", issues: ["multiday_schedule_requires_review"] })
   const exhibition = parseAgendaDetail(fixture("agenda-exhibition.html"), exhibitionUrl)!
-  expect(exhibition).toMatchObject({ timing: "separate_sessions", start: "2026-10-23T09:00" })
-  expect(normalizeEvent(exhibition)).toMatchObject({ startsAt: "2026-10-23T12:00:00.000Z", endsAt: "2027-02-07T16:00:00.000Z", scheduleType: "unknown", issues: ["multiday_schedule_requires_review"] })
+  expect(exhibition).toMatchObject({ timing: "daily", start: "2026-10-23T09:00" })
+  expect(normalizeEvent(exhibition)).toMatchObject({ startsAt: "2026-10-23T12:00:00.000Z", endsAt: "2027-02-05T16:00:00.000Z", scheduleType: "daily", issues: [] })
+})
+
+it("reads a separate published hours paragraph without opening the exhibition on weekends", () => {
+  const html = fixture("agenda-exhibition.html").replace(
+    "La exposición se visita de martes a viernes entre las 9 y las 13.",
+    "<p>Muestra de pesebres y adornos.</p><p><strong>Días y horarios:</strong> lunes a viernes de 8 a 18hs</p>",
+  ).replace("23 octubre, 2026 - 7 febrero, 2027", "17 diciembre, 2026 - 8 enero, 2027")
+  const event = parseAgendaDetail(html, exhibitionUrl)!
+  const schedule = normalizeEvent(event)
+  expect(schedule).toMatchObject({
+    scheduleType: "daily",
+    startsAt: "2026-12-17T11:00:00.000Z",
+    endsAt: "2027-01-08T21:00:00.000Z",
+  })
+  expect(schedule.schedule.sessions.map(({ startsAt }) => startsAt.slice(0, 10))).not.toContain("2026-12-19")
+
+  const exception = parseAgendaDetail(
+    html.replace("18hs</p>", "18hs</p><p>Excepto feriados.</p>"), exhibitionUrl,
+  )!
+  expect(normalizeEvent(exception)).toMatchObject({ scheduleType: "unknown", issues: ["multiday_schedule_requires_review"] })
+})
+
+it("can repair a saved description with explicit hours even when the schedule field lacks the weekdays", () => {
+  const event = normalizeEvent({
+    ...fair(), start: "2026-12-17", end: "2027-01-08", timing: "separate_sessions",
+    schedule: "8:00 am - 6:00 pm",
+    description: "Muestra de pesebres y adornos. Días y horarios: lunes a viernes de 8 a 18hs",
+  })
+  expect(event).toMatchObject({ scheduleType: "daily", startsAt: "2026-12-17T11:00:00.000Z" })
+})
+
+it("applies a common published time only to program dates that cover the event boundaries", () => {
+  const html = fixture("agenda-exhibition.html")
+    .replace("23 octubre, 2026 - 7 febrero, 2027", "8 diciembre, 2026 - 21 diciembre, 2026")
+    .replace("9:00 am - 1:00 pm", "6:00 pm - 8:00 pm")
+    .replace("La exposición se visita de martes a viernes entre las 9 y las 13.",
+      "<p><strong>· 8/12:</strong> Musical <strong>· 10/12:</strong> Taller <strong>· 21/12:</strong> Feria</p>")
+  const parsed = parseAgendaDetail(html, exhibitionUrl)!
+  expect(normalizeEvent(parsed)).toMatchObject({
+    scheduleType: "specific",
+    schedule: { sessions: [
+      { startsAt: "2026-12-08T21:00:00.000Z", endsAt: "2026-12-08T23:00:00.000Z" },
+      { startsAt: "2026-12-10T21:00:00.000Z", endsAt: "2026-12-10T23:00:00.000Z" },
+      { startsAt: "2026-12-21T21:00:00.000Z", endsAt: "2026-12-21T23:00:00.000Z" },
+    ] },
+  })
+  for (const incomplete of [html.replace("21/12:", "20/12:"), html.replace("Taller", "Taller a las 17 hs")]) {
+    expect(normalizeEvent(parseAgendaDetail(incomplete, exhibitionUrl)!)).toMatchObject({ scheduleType: "unknown" })
+  }
 })
 
 it("flags invalid dates instead of filling in a time or storing an inverted interval", () => {
