@@ -177,6 +177,10 @@ router.get(
  *     responses:
  *       200:
  *         description: The updated event
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Event'
  *       403:
  *         description: The requester does not own this public event
  *       404:

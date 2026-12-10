@@ -33,9 +33,19 @@ export const importEventSchema = eventFields.extend({
   externalId: z.string().trim().min(1).max(255),
 }).strict();
 
+const session = z.strictObject({
+  startsAt: dateTime,
+  endsAt: dateTime,
+}).refine(({ startsAt, endsAt }) => endsAt > startsAt, "Session end must be after its start");
+
 export const editImportedEventSchema = eventFields.partial().extend({
   sourceUrl: webUrl.optional(),
-}).strict().refine((body) => Object.keys(body).length > 0, "At least one field is required");
+  scheduleType: z.enum(["continuous", "specific"]).optional(),
+  sessions: z.array(session).min(1).max(367).optional(),
+}).strict()
+  .refine((body) => Object.keys(body).length > 0, "At least one field is required")
+  .refine((body) => !(body.scheduleType === "continuous" && body.sessions) &&
+    !(body.scheduleType === "specific" && !body.sessions), "Provide sessions for a specific schedule only");
 
 export const approveImportedEventSchema = z.object({
   sourceVerified: z.literal(true),
@@ -77,6 +87,21 @@ export type ApproveImportedEventInput = z.infer<typeof approveImportedEventSchem
  *         longitude: { type: number, minimum: -180, maximum: 180 }
  *         startDate: { type: string, format: date-time }
  *         endDate: { type: string, format: date-time }
+ *         scheduleType:
+ *           type: string
+ *           enum: [continuous, specific]
+ *           description: Confirm a continuous interval, or provide a replacement list of sessions.
+ *         sessions:
+ *           type: array
+ *           minItems: 1
+ *           maxItems: 367
+ *           description: Confirmed replacement sessions. Omitted event dates are derived from these sessions.
+ *           items:
+ *             type: object
+ *             required: [startsAt, endsAt]
+ *             properties:
+ *               startsAt: { type: string, format: date-time }
+ *               endsAt: { type: string, format: date-time }
  *         organizerName: { type: string, maxLength: 150, nullable: true }
  *         sourceUrl: { type: string, format: uri }
  *         imageUrl: { type: string, format: uri, nullable: true }

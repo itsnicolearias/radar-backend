@@ -92,6 +92,8 @@ describe("Event API", () => {
     await accountTypeMigration.up(sequelize.getQueryInterface());
     await observationsMigration.up(sequelize.getQueryInterface());
     await schedulesMigration.up(sequelize.getQueryInterface());
+    const { default: optionalCountryMigration } = await import("../migrations/20261209130000-allow-manual-event-without-country");
+    await optionalCountryMigration.up(sequelize.getQueryInterface());
     await Subscription.schema(schema).sync();
 
     await sequelize.query(`
@@ -245,6 +247,34 @@ describe("Event API", () => {
     });
     expect(updated.body).not.toHaveProperty("locationConfirmed");
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("creates and partially updates a confirmed map pin without a country code", async () => {
+    const { location, latitude, longitude } = validEvent();
+    const pin = {
+      location, latitude, longitude, locationSource: "manual", locationConfirmed: true,
+      city: "Buenos Aires", province: "Buenos Aires", timezone: "America/Argentina/Buenos_Aires",
+    };
+    const created = await createEvent(pin);
+    expect(created.status).toBe(201);
+    expect(created.body).toMatchObject({ countryCode: null, latitude, longitude });
+
+    const path = `${events}/${created.body.eventId}`;
+    const put = (body: Record<string, unknown>, userId = owner) =>
+      request(app).put(path).set("Authorization", auth(userId)).send(body);
+    expect((await put({ title: "Unauthorized change", ...pin }, visitor)).status).toBe(403);
+    expect((await put({ ...pin, latitude: -91 })).status).toBe(422);
+
+    const changed = await put({ ...pin, latitude: -34.61 });
+    expect(changed.status).toBe(200);
+    expect(changed.body).toMatchObject({
+      title: created.body.title, startDate: created.body.startDate, endDate: created.body.endDate,
+      countryCode: null, latitude: -34.61, longitude,
+    });
+
+    expect((await put({ ...pin, countryCode: "AR" })).body.countryCode).toBe("AR");
+    expect((await put({ ...pin, location: "Nuevo nombre" })).body.countryCode).toBe("AR");
+    expect((await put({ ...pin, latitude: -34.61 })).body.countryCode).toBeNull();
   });
 
   it("enforces visibility and projects safe associations in lists and details", async () => {

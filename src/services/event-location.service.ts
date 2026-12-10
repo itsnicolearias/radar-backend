@@ -39,7 +39,7 @@ export async function prepareEventLocation(change: EventLocationWrite): Promise<
     locationSource,
     city: locationSource === "manual" ? change.city : null,
     province: locationSource === "manual" ? change.province : null,
-    countryCode: locationSource === "manual" ? change.countryCode : null,
+    countryCode: locationSource === "manual" ? change.countryCode ?? null : null,
     timezone: locationSource === "manual" ? change.timezone : null,
     placeId: null,
     geocodingProvider: null,

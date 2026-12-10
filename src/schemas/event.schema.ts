@@ -143,13 +143,13 @@ import { venueNameSchema } from "./place.schema";
  *         - title
  *         - startDate
  *         - endDate
- *       description: Supply a confirmed placeId with locationSource geocoded, or a confirmed address and pin with locationSource manual. Existing clients can submit the location, latitude and longitude tuple.
+ *       description: Supply a confirmed placeId with locationSource geocoded, or a confirmed address and map pin with locationSource manual and an optional countryCode. Existing clients can submit the location, latitude and longitude tuple.
  *       oneOf:
  *         - required: [locationSource, locationConfirmed, placeId]
  *           properties:
  *             locationSource:
  *               enum: [geocoded]
- *         - required: [locationSource, locationConfirmed, location, latitude, longitude, city, province, countryCode, timezone]
+ *         - required: [locationSource, locationConfirmed, location, latitude, longitude, city, province, timezone]
  *           properties:
  *             locationSource:
  *               enum: [manual]

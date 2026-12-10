@@ -179,6 +179,16 @@ class EventService {
         }
         await event.update(fields, { transaction });
       } else {
+        if (
+          location?.locationSource === "manual" &&
+          locationChange?.locationSource === "manual" &&
+          locationChange.countryCode === undefined &&
+          locationChange.latitude.toFixed(7) === event.latitude?.toFixed(7) &&
+          locationChange.longitude.toFixed(7) === event.longitude?.toFixed(7) &&
+          location.city === event.city && location.province === event.province
+        ) {
+          location.countryCode = event.countryCode;
+        }
         await event.update({ ...fields, ...location }, { transaction });
       }
       return this.findById(eventId, userId, transaction);
