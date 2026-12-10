@@ -78,7 +78,7 @@ export const initializeSocket = (httpServer: HTTPServer): SocketIOServer => {
             lastSeenAt: new Date(),
           })
 
-          if (user.isVerified && user.isVisible && !user.invisibleMode) {
+          if ((user.isVerified || config.radarAllowUnverifiedUsers) && user.isVisible && !user.invisibleMode) {
             io.emit("location-updated", {
               userId,
               latitude: data.latitude,
