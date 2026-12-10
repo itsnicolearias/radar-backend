@@ -104,7 +104,7 @@ Profile.init(
     },
     showAge: {
       type: DataTypes.BOOLEAN,
-      defaultValue: true,
+      defaultValue: false,
       field: "show_age",
     },
     showLocation: {

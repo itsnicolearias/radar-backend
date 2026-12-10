@@ -4,7 +4,7 @@ import { forbidden } from "../utils/errors";
 
 const FREE_RADIUS_METERS = 10_000;
 
-export async function assertSearchRadius(radius: number, userId?: string) {
+export async function getMaxSearchRadius(userId?: string) {
   let maxRadius = FREE_RADIUS_METERS;
   if (userId) {
     const now = new Date();
@@ -30,6 +30,11 @@ export async function assertSearchRadius(radius: number, userId?: string) {
     }
   }
 
+  return maxRadius;
+}
+
+export async function assertSearchRadius(radius: number, userId?: string) {
+  const maxRadius = await getMaxSearchRadius(userId);
   if (radius > maxRadius) {
     throw forbidden(`Search radius exceeds the plan limit of ${maxRadius} meters`);
   }

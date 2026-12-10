@@ -2,7 +2,11 @@
 import { Server as SocketIOServer } from "socket.io"
 import type { Server as HTTPServer } from "http"
 import { verifyPersonalToken } from "../middlewares/auth.middleware"
-import { User } from "../models"
+import { toggleVisibility, updateUserLocation } from "../services/user.service"
+import { watchRadar, unwatchRadar } from "../services/radar-presence.service"
+import { assertSearchRadius } from "../services/subscription-radius.service"
+import { geoQuerySchema } from "../schemas/geo.schema"
+import { toggleVisibilitySchema, updateLocationSchema } from "../schemas/user.schema"
 import logger from "../utils/logger"
 import { getNearbyAll } from "../services/radar.service"
 import { config } from "./config"
@@ -66,50 +70,51 @@ export const initializeSocket = (httpServer: HTTPServer): SocketIOServer => {
 
     socket.join(`user:${userId}`)
 
-    socket.on("update-location", async (data: { latitude: number; longitude: number }) => {
+    let watchRevision = 0;
+    socket.on("radar:watch", async (payload: unknown, acknowledge?: (_success: boolean) => void) => {
+      const respond = (ok: boolean) => {
+        if (typeof acknowledge === "function") acknowledge(ok);
+      };
+      const revision = ++watchRevision;
+      unwatchRadar(socket.id);
+      const { success, data: position } = geoQuerySchema.safeParse(payload);
+      if (!success) return respond(false);
       try {
-        logger.debug(`Location update from ${userId}`, data)
-
-        const user = await User.scope("personal").findByPk(userId)
-        if (user) {
-          await user.update({
-            lastLatitude: data.latitude,
-            lastLongitude: data.longitude,
-            lastSeenAt: new Date(),
-          })
-
-          if (user.isVerified && user.isVisible && !user.invisibleMode) {
-            io.emit("location-updated", {
-              userId,
-              latitude: data.latitude,
-              longitude: data.longitude,
-              timestamp: new Date(),
-            })
-          }
-        }
+        await assertSearchRadius(position.radius, userId);
+        if (!socket.connected || revision !== watchRevision) return respond(false);
+        watchRadar(socket.id, { userId, position, send: (event, data) => socket.emit(event, data) });
+        respond(true);
       } catch (error) {
-        logger.error("Error updating location:", error)
+        logger.error("Error registering radar watch", error);
+        respond(false);
       }
-    })
+    });
 
-    socket.on("toggle-visibility", async (data: { isVisible: boolean }) => {
+    socket.on("radar:unwatch", () => {
+      watchRevision++;
+      unwatchRadar(socket.id);
+    });
+
+    socket.on("update-location", async (payload: unknown) => {
+      const { success, data } = updateLocationSchema.safeParse(payload);
+      if (!success) return;
       try {
-        logger.debug(`Visibility toggle from ${userId}`, data)
-
-        const user = await User.scope("personal").findByPk(userId)
-        if (user) {
-          await user.update({ isVisible: data.isVisible })
-
-          socket.emit("visibility-updated", {
-            userId,
-            isVisible: user.isVisible,
-            timestamp: new Date(),
-          })
-        }
+        await updateUserLocation(userId, data);
       } catch (error) {
-        logger.error("Error toggling visibility:", error)
+        logger.error("Error updating location", error);
       }
-    })
+    });
+
+    socket.on("toggle-visibility", async (payload: unknown) => {
+      const { success, data } = toggleVisibilitySchema.safeParse(payload);
+      if (!success) return;
+      try {
+        const visibility = await toggleVisibility(userId, data);
+        socket.emit("visibility-updated", { ...visibility, timestamp: new Date() });
+      } catch (error) {
+        logger.error("Error toggling visibility", error);
+      }
+    });
 
     socket.on("send-message", async (data: unknown, ack?: MessageAcknowledgement) => {
       try {
@@ -170,6 +175,7 @@ export const initializeSocket = (httpServer: HTTPServer): SocketIOServer => {
     })
 
     socket.on("disconnect", () => {
+      unwatchRadar(socket.id);
       logger.info(`User disconnected: ${userId}`)
       userSockets.delete(userId)
     })

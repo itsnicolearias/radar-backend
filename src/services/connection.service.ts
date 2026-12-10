@@ -8,6 +8,7 @@ import { Profile, sequelize } from "../models"
 import { getUserById } from "./user.service"
 import { createNotification } from "./notification.service"
 import { NotificationType } from "../interfaces/notification.interface"
+import { publicUserContext, publicUserInclude, serializeParticipant } from "./user-directory.service"
 
 export const createConnection = async (senderId: string, data: CreateConnectionInput): Promise<IConnectionResponse> => {
   try {
@@ -58,43 +59,40 @@ export const createConnection = async (senderId: string, data: CreateConnectionI
 }
 
 export const updateConnection = async (connectionId: string, userId: string, data: UpdateConnectionInput) => {
-  try {
-    const connection = await Connection.findOne({ where: { connectionId },  include: [
-        {
-          model: User,
-          as: "Receiver",
-          where: { accountType: "personal" },
-          attributes: {
-            include: [ "userId", "displayName" ],
-          }  
-        }]
-      })
+  return sequelize.transaction(async (transaction) => {
+    const connection = await Connection.findByPk(connectionId, {
+      include: [publicUserInclude("Sender"), publicUserInclude("Receiver")],
+      transaction,
+      lock: { level: transaction.LOCK.UPDATE, of: Connection },
+    });
 
-    if (!connection || !(await User.scope("personal").findByPk(connection.senderId, { attributes: ["userId"] }))) {
-      throw notFound("Connection not found")
+    if (!connection || !connection.Sender || !connection.Receiver) {
+      throw notFound("Connection not found");
+    }
+    if (connection.receiverId !== userId) throw badRequest("Only the receiver can update the connection status");
+    if (connection.status !== _ConnectionStatus.PENDING) throw badRequest("Connection has already been processed");
+
+    await connection.update({ status: data.status }, { transaction });
+
+    if (data.status === _ConnectionStatus.ACCEPTED) {
+      const { displayName, username } = connection.Receiver;
+      await createNotification(connection.senderId, NotificationType.CONNECTION_ACCEPT,
+        `${displayName || username} ha aceptado solicitud de amistad`, transaction);
     }
 
-    if (connection.receiverId !== userId) {
-      throw badRequest("Only the receiver can update the connection status")
-    }
-
-    if (connection.status !== _ConnectionStatus.PENDING) {
-      throw badRequest("Connection has already been processed")
-    }
-
-    await connection.update({ status: data.status })
-
-    await createNotification(
-      connection.senderId,
-      NotificationType.CONNECTION_ACCEPT,
-      `${connection.Receiver?.displayName} ha aceptado solicitud de amistad`
-    )
-
-    return connection
-  } catch (error) {
-    throw badRequest(error);
-  }
+    return {
+      ...connection.get({ plain: true }),
+      Sender: publicUserContext(connection.Sender),
+      Receiver: publicUserContext(connection.Receiver),
+    };
+  });
 }
+
+const serializeConnection = (connection: Connection) => ({
+  ...connection.get({ plain: true }),
+  Sender: serializeParticipant(connection.Sender),
+  Receiver: serializeParticipant(connection.Receiver),
+});
 
 export const getConnectionsByUserId = async (userId: string) => {
   try {
@@ -112,7 +110,7 @@ export const getConnectionsByUserId = async (userId: string) => {
           as: "Sender",
           where: { accountType: "personal" },
           attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName"],
+            exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
             include: [
               [
                 sequelize.literal(`
@@ -147,7 +145,7 @@ export const getConnectionsByUserId = async (userId: string) => {
           as: "Receiver",
           where: { accountType: "personal" },
           attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName"],
+            exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
             include: [
               [
                 sequelize.fn(
@@ -178,7 +176,7 @@ export const getConnectionsByUserId = async (userId: string) => {
       order: [["createdAt", "DESC"]],
     })
 
-    return connections
+    return connections.map(serializeConnection)
   } catch (error) {
     throw badRequest(error);
   }
@@ -200,7 +198,7 @@ export const getPendingConnections = async (userId: string) => {
           as: "Sender",
           where: { accountType: "personal" },
           attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName"],
+            exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
             include: [
               [
                 sequelize.fn(
@@ -232,7 +230,7 @@ export const getPendingConnections = async (userId: string) => {
           as: "Receiver",
           where: { accountType: "personal" },
           attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName"],
+            exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
             include: [
               [
                 sequelize.fn(
@@ -263,7 +261,7 @@ export const getPendingConnections = async (userId: string) => {
       order: [["createdAt", "DESC"]],
     })
 
-    return connections;
+    return connections.map(serializeConnection);
   } catch (error) {
     throw badRequest(error);
   }
@@ -285,7 +283,7 @@ export const getMyPendingConnections = async (userId: string) => {
           as: "Sender",
           where: { accountType: "personal" },
           attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName"],
+            exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
           }, 
           include: [
             {
@@ -300,7 +298,7 @@ export const getMyPendingConnections = async (userId: string) => {
           as: "Receiver",
           where: { accountType: "personal" },
           attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName"],
+            exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
             include: [
               [
                 sequelize.fn(
@@ -331,7 +329,7 @@ export const getMyPendingConnections = async (userId: string) => {
       order: [["createdAt", "DESC"]],
     })
 
-    return connections;
+    return connections.map(serializeConnection);
   } catch (error) {
     throw badRequest(error);
   }

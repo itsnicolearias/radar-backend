@@ -2,7 +2,7 @@ import { Router } from "express"
 import * as userController from "../controllers/user.controller"
 import { authenticate } from "../middlewares/auth.middleware"
 import { validate } from "../middlewares/validation.middleware"
-import { updateLocationSchema, updateUserSchema, toggleVisibilitySchema } from "../schemas/user.schema"
+import { updateLocationSchema, updateUserSchema, toggleVisibilitySchema, userSearchSchema } from "../schemas/user.schema"
 
 const router = Router()
 
@@ -113,5 +113,9 @@ router.patch("/location", authenticate, validate(updateLocationSchema), userCont
  *         description: Forbidden
  */
 router.patch("/visibility", authenticate, validate(toggleVisibilitySchema), userController.toggleVisibility)
+
+router.patch("/radar-invite/complete", authenticate, userController.completeRadarInvite)
+router.get("/search", authenticate, validate(userSearchSchema), userController.searchUsers)
+router.get("/:userId/context", authenticate, userController.getPublicUserContext)
 
 export default router
