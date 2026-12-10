@@ -1,4 +1,7 @@
-import { badRequest, notFound } from "../utils/errors"
+import { notFound } from "../utils/errors"
+import type { Transaction } from "sequelize"
+import { sequelize } from "../models"
+import { publishRadarPresence, radarPresence } from "./radar-presence.service"
 import type { UpdateLocationInput, UpdateUserInput, ToggleVisibilityInput } from "../schemas/user.schema"
 import Profile from "../models/profile.model"
 import User from "../models/user.model"
@@ -7,73 +10,63 @@ import type {
 } from "../interfaces/user.interface"
 
 export const getUserById = async (userId: string): Promise<IUserResponse> => {
-  try {
-    const user = await User.scope("personal").findByPk(userId, {
-      include: [
-        {
-          model: Profile,
-          as: "Profile",
-        },
-      ],
-      attributes: { exclude: ["passwordHash"] },
-    })
+  const user = await User.scope("personal").findByPk(userId, {
+    include: [{ model: Profile, as: "Profile" }],
+    attributes: { exclude: ["passwordHash", "emailVerificationToken"] },
+  });
 
-    if (!user) {
-      throw notFound("User not found")
-    }
-
-    return user as unknown as IUserResponse;
-  } catch (error) {
-    throw badRequest(error);
-  }
+  if (!user) throw notFound("User not found");
+  return { ...user.get({ plain: true }), isVisible: radarPresence(user).visible } as unknown as IUserResponse;
 }
 
-export const updateUserLocation = async (userId: string, data: UpdateLocationInput) => {
-  try {
-    const user = await User.scope("personal").findByPk(userId)
-
-    if (!user) {
-      throw notFound("User not found")
-    }
-
+export function updateUserLocation(userId: string, data: UpdateLocationInput) {
+  return sequelize.transaction(async (transaction) => {
+    const user = await getUserForUpdate(userId, transaction);
+    const previous = radarPresence(user);
     await user.update({
       lastLatitude: data.latitude,
       lastLongitude: data.longitude,
       lastSeenAt: new Date(),
-    })
+    }, { transaction });
+    transaction.afterCommit(() => publishRadarPresence(previous, radarPresence(user)));
 
     return {
       userId: user.userId,
       latitude: user.lastLatitude,
       longitude: user.lastLongitude,
       lastSeenAt: user.lastSeenAt,
-    }
-  } catch (error) {
-    throw badRequest(error);
-  }
+    };
+  });
 }
 
-export const updateUser = async (userId: string, data: UpdateUserInput) => {
-  try {
-    const user = await User.scope("personal").findByPk(userId)
+export async function getUserForUpdate(userId: string, transaction: Transaction) {
+  const user = await User.scope("personal").findByPk(userId, { transaction, lock: transaction.LOCK.UPDATE });
+  if (!user) throw notFound("User not found");
+  return user;
+}
 
-    if (!user) {
-      throw notFound("User not found")
-    }
+export async function updateRadarUser(user: User, data: UpdateUserInput, transaction: Transaction) {
+  const previous = radarPresence(user);
+  const firstDisplayName = !user.displayName?.trim() && Boolean(data.displayName?.trim());
+  const invisibleMode = data.invisibleMode ?? user.invisibleMode;
+  const willHaveDisplayName = Boolean((data.displayName ?? user.displayName)?.trim());
+  let isVisible = user.isVisible;
+  if (data.invisibleMode !== undefined || firstDisplayName) {
+    isVisible = user.isVerified && willHaveDisplayName && !invisibleMode;
+  }
 
-    const updateData: any = { ...data }
-    if (data.birthDate) {
-      updateData.birthDate = new Date(data.birthDate);
-    }
+  await user.update({ ...data, invisibleMode, isVisible }, {
+    fields: ["firstName", "lastName", "displayName", "birthDate", "invisibleMode", "isVisible"],
+    transaction,
+  });
+  transaction.afterCommit(() => publishRadarPresence(previous, radarPresence(user)));
+  return user;
+}
 
-    await user.update(updateData, {
-      fields: ["firstName", "lastName", "displayName", "birthDate", "invisibleMode"],
-    })
-
-    if (user.isVerified && user.displayName && !user.isVisible) {
-      await user.update({ isVisible: true })
-    }
-
+export function updateUser(userId: string, data: UpdateUserInput) {
+  return sequelize.transaction(async (transaction) => {
+    const user = await getUserForUpdate(userId, transaction);
+    await updateRadarUser(user, data, transaction);
     return {
       userId: user.userId,
       firstName: user.firstName,
@@ -81,29 +74,24 @@ export const updateUser = async (userId: string, data: UpdateUserInput) => {
       email: user.email,
       displayName: user.displayName,
       birthDate: user.birthDate,
+      username: user.username,
       invisibleMode: user.invisibleMode,
-      isVisible: user.isVisible,
-    }
-  } catch (error) {
-    throw badRequest(error);
-  }
+      isVisible: radarPresence(user).visible,
+    };
+  });
 }
 
-export const toggleVisibility = async (userId: string, data: ToggleVisibilityInput) => {
-  try {
-    const user = await User.scope("personal").findByPk(userId)
+export function toggleVisibility(userId: string, data: ToggleVisibilityInput) {
+  return sequelize.transaction(async (transaction) => {
+    const user = await getUserForUpdate(userId, transaction);
+    await updateRadarUser(user, { invisibleMode: !data.isVisible }, transaction);
+    return { userId: user.userId, isVisible: radarPresence(user).visible };
+  });
+}
 
-    if (!user) {
-      throw notFound("User not found")
-    }
-
-    await user.update({ isVisible: data.isVisible })
-
-    return {
-      userId: user.userId,
-      isVisible: user.isVisible,
-    }
-  } catch (error) {
-    throw badRequest(error);
-  }
+export async function completeRadarInvite(userId: string) {
+  await User.scope("personal").update({ radarInvitePending: false }, {
+    where: { userId, radarInvitePending: true },
+  });
+  return { radarInvitePending: false };
 }

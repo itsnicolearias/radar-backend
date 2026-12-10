@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { geoQuerySchema } from './geo.schema';
 
 /**
  * @swagger
@@ -9,6 +10,7 @@ import { z } from 'zod';
  *       properties:
  *         signalId: { type: string, format: uuid }
  *         senderId: { type: string, format: uuid }
+ *         viewCount: { type: integer, minimum: 0 }
  *         note: { type: string, nullable: true }
  *         createdAt: { type: string, format: date-time }
  *         Sender:
@@ -22,3 +24,12 @@ export const sendSignalSchema = z.object({
     note: z.string().optional(),
 
 });
+
+export const openSignalSchema = z.object({
+  openingId: z.uuid(),
+  position: geoQuerySchema.optional(),
+});
+
+export const signalIdSchema = z.uuid();
+
+export type OpenSignalInput = z.infer<typeof openSignalSchema>;

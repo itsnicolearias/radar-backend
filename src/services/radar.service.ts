@@ -7,6 +7,8 @@ import { validationError } from "../utils/errors";
 import EventService from "./event.service";
 import SignalService from "./signal.service";
 import { assertSearchRadius } from "./subscription-radius.service";
+import { visibleRadarUsers } from "./radar-presence.service";
+import { visibleAge } from "./user-directory.service";
 
 export const getNearbyUsers = async (
   userId: string,
@@ -20,10 +22,7 @@ export const getNearbyUsers = async (
   const nearbyUsers = await User.findAll({
     where: {
       userId: { [Op.ne]: userId },
-      accountType: "personal",
-      isVerified: true,
-      isVisible: true,
-      invisibleMode: false,
+      ...visibleRadarUsers,
       lastLatitude: { [Op.between]: [-90, 90] },
       lastLongitude: { [Op.between]: [-180, 180] },
       [Op.and]: sequelize.where(sequelize.fn("ST_DWithin", origin, position, radius), true),
@@ -34,7 +33,7 @@ export const getNearbyUsers = async (
       attributes: ["photoUrl", "bio", "age", "interests", "province", "showAge", "showLocation"],
     }],
     attributes: {
-      exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName"],
+      exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
       include: [[sequelize.fn("ST_Distance", origin, position), "distance"]],
     },
     order: [[sequelize.col("distance"), "ASC"], ["userId", "ASC"]],
@@ -43,6 +42,7 @@ export const getNearbyUsers = async (
 
   return nearbyUsers.map((user) => ({
     ...user.get({ plain: true }),
+    Profile: visibleAge(user.Profile?.get({ plain: true })) ?? null,
     lastLatitude: decimalToNumber(user.lastLatitude),
     lastLongitude: decimalToNumber(user.lastLongitude),
   })) as unknown as IRadarUserResponse[];
