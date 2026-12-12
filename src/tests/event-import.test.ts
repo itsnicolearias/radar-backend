@@ -1,3 +1,4 @@
+import Boom from "@hapi/boom"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { config } from "../config/config"
@@ -5,8 +6,11 @@ import type { EventSourceAdapter, SourceEvent } from "../interfaces/event-source
 import { agendaAdapter, agendaListing, parseAgendaDetail } from "../services/event-import/agenda.adapter"
 import { capitalCulturalAdapter, cultureHome } from "../services/event-import/capital-cultural.adapter"
 import { Draft, ImportStore, importEvents, normalizeEvent } from "../services/event-import/event-import.service"
+import { municipalGeocoder } from "../services/event-import/municipal-geocoding"
 import { municipalSources } from "../services/event-import/municipal-sources"
 import { createMunicipalReader, ReadSource } from "../services/event-import/source-http"
+
+import * as places from "../services/geocoding/geocoding.service"
 
 const fairUrl = new URL("/evento/feria/", agendaListing).href
 const exhibitionUrl = new URL("/evento/muestra/", agendaListing).href
@@ -23,6 +27,29 @@ function source(pages: Record<string, string>): ReadSource {
     body: pages[url] ?? "",
   })
 }
+
+it("tries the other municipal query after a timeout and verifies the abbreviated street against the returned address", async () => {
+  const city = "Santa Fe"
+  const place = {
+    placeId: "geoapify:venue1", geocodingProvider: "geoapify", latitude: -31.6381, longitude: -60.6902,
+    location: "Bulevar Gálvez 1150, Santa Fe, Argentina", city, province: city, countryCode: "AR",
+    timezone: "America/Argentina/Buenos_Aires", precision: "exact" as const,
+  }
+  const georef = jest.replaceProperty(config, "georefEnabled", false)
+  const search = jest.spyOn(places, "searchPlaces")
+    .mockRejectedValueOnce(Boom.gatewayTimeout())
+    .mockResolvedValueOnce({ status: "confirmation_required", results: [place] })
+  try {
+    const event = { ...fair(), address: "Bv. Gálvez 1150", venue: "Estación Belgrano" }
+    expect(await municipalGeocoder()(event)).toEqual({ status: "success", place })
+    const query = { address: "Boulevard Gálvez 1150", city, province: city, countryCode: "AR" }
+    expect(search).toHaveBeenNthCalledWith(1, query, { preserveFailure: true })
+    expect(search).toHaveBeenNthCalledWith(2, { ...query, venueName: event.venue }, { preserveFailure: true })
+  } finally {
+    search.mockRestore()
+    georef.restore()
+  }
+})
 
 it("prioritizes JSON-LD and reads missing fields from the municipal detail", () => {
   const event = fair()
