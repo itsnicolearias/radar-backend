@@ -15,6 +15,8 @@ Todas las rutas de lugares requieren `Authorization: Bearer <token>`. El fronten
 
 En `address` se admite una calle con altura o el nombre de un establecimiento (1–150 caracteres). `city` y `province` son obligatorios (1–100 caracteres). Radar añade esos campos a la consulta y ordena los candidatos por país, localidad y provincia. `countryCode` usa el formato ISO 3166-1 alfa-2 y aplica una preferencia geográfica. Por defecto se prioriza `AR`. Se admiten resultados internacionales. `kind=venue` solicita establecimientos y puntos de interés. `kind=address` limita la lista a direcciones. Omitirlo permite ambos tipos.
 
+Para Santa Fe Capital, Radar pide a Geoapify priorizar ubicaciones cerca de la ciudad. El autocompletado envía lo que escribió la persona sin agregar la localidad al texto. La búsqueda completa añade «Santa Fe, Argentina».
+
 Ejemplo de autocompletado con consulta simulada:
 
 ```text
@@ -115,7 +117,7 @@ Mostrar **Powered by [Geoapify](https://www.geoapify.com/)** y **© [OpenStreetM
 | `GEOAPIFY_BASE_URL` | `https://api.geoapify.com/v1` | Base HTTPS de geocodificación. Place Details usa la ruta hermana `v2/place-details` del mismo host. Configurar solo destinos de confianza. |
 | `GEOCODING_DAILY_LIMIT` | `2000` | Tope de créditos estimados de Radar por día UTC, configurable hasta 3000. |
 | `GEOCODING_REQUESTS_PER_SECOND` | `4` | Límite global de solicitudes salientes por segundo, configurable hasta 5. |
-| `GEOCODING_TIMEOUT_MS` | `5000` | Timeout de Geoapify, incluida la lectura del cuerpo. |
+| `GEOCODING_TIMEOUT_MS` | `5000` | Tiempo de espera por consulta de Geoapify, incluida la lectura del cuerpo. Se puede ampliar hasta `10000` si las respuestas llegan tarde. |
 | `GEOREF_ENABLED` | `false` | Habilita Georef. Si Geoapify es el principal, Georef puede responder búsquedas argentinas de direcciones cuando el principal falla o devuelve cero candidatos. |
 | `GEOREF_TIMEOUT_MS` | `3000` | Timeout de Georef. |
 | `GEOREF_REQUESTS_PER_MINUTE` | `60` | Límite de Georef por proceso. |

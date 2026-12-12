@@ -69,11 +69,19 @@ function normalizePlace(value: unknown): GeocodedPlace | undefined {
   }
 }
 
-function searchParams(query: PlaceSearch) {
+function santaFeCity(value: string) {
+  return ["santa fe", "santa fe de la vera cruz"].includes(normalizeText(value).trim())
+}
+
+function searchParams(query: PlaceSearch, method: "search" | "autocomplete") {
   const { address, venueName, city, province, countryCode = "AR", kind } = query
+  const local = countryCode === "AR" && santaFeCity(city) && normalizeText(province).trim() === "santa fe"
+  const terms = [venueName, address]
+  if (!local) terms.push(city, province)
+  else if (method === "search") terms.push("Santa Fe, Argentina")
   return {
-    text: [venueName, address, city, province].filter(Boolean).join(", "),
-    bias: `countrycode:${countryCode.toLowerCase()}`,
+    text: terms.filter(Boolean).join(", "),
+    bias: local ? "proximity:-60.70,-31.63" : `countrycode:${countryCode.toLowerCase()}`,
     limit: "5",
     format: "json",
     ...(kind === "venue" ? { type: "amenity" } : {}),
@@ -133,13 +141,14 @@ export class GeoapifyProvider implements GeocodingProvider {
 
   private async find(method: "search" | "autocomplete", query: PlaceSearch) {
     const path = `geocode/${method}`
-    const places = await this.lookup(path, searchParams(query))
+    const places = await this.lookup(path, searchParams(query, method))
     const country = query.countryCode ?? "AR"
     const city = normalizeText(query.city)
     const province = normalizeText(query.province)
+    const local = country === "AR" && santaFeCity(city) && province.trim() === "santa fe"
     const score = (place: GeocodedPlace) =>
       Number(place.countryCode === country) * 4 +
-      Number(normalizeText(place.city) === city) * 2 +
+      Number(local ? santaFeCity(place.city) : normalizeText(place.city) === city) * 2 +
       Number(normalizeText(place.province) === province)
     const fitsKind = query.kind === "address" ? places.filter((place) => !place.venueName) : places
     return [...fitsKind].sort((a, b) => score(b) - score(a))
