@@ -1,7 +1,7 @@
 import { load } from "cheerio"
 import type { EventSourceAdapter, SourceEvent } from "../../interfaces/event-source-adapter.interface"
 import { normalizeEventText } from "../../utils/normalize-event-text"
-import { reportedDailyHours, reportedDatedSessions, reportedDescriptionHours } from "./event-schedule"
+import { inspectScheduleDescription, reportedDatedSessions } from "./event-schedule"
 import type { ReadSource } from "./source-http"
 
 export const agendaListing = "https://agenda.santafeciudad.gov.ar/eventos/"
@@ -86,8 +86,12 @@ export function parseAgendaDetail(html: string, url: string): SourceEvent | unde
   const narrative = sections.get("descripcion")
   const description = detail.find(".evento-descripcion")
     .filter((_index, element) => normalizeEventText($(element).children("h3").text()) === "descripcion")
-  const descriptionLines = description.find("p, li")
-    .map((_index, element) => textValue($(element).text()) ?? "").get().join("\n")
+    .children("div")
+  const descriptionBody = description.clone()
+  descriptionBody.find("br").replaceWith("\n")
+  descriptionBody.find("div, p, li, section, blockquote, h4, h5, h6").before("\n").after("\n")
+  const descriptionText = descriptionBody.map((_index, element) => $(element).text()).get().join("\n")
+  const { dailyHours: describedHours, needsReview } = inspectScheduleDescription(descriptionText || narrative, schedule)
   const location = object(schema.location)
   const price = sections.get("costo")
   const ticket = narrative?.match(/\bEntrada:\s*(\$[^.\n]+?)(?=\s+(?:Más información|Informes)|[.\n]|$)/i)?.[1]
@@ -101,8 +105,7 @@ export function parseAgendaDetail(html: string, url: string): SourceEvent | unde
   const multiday = Boolean(begins && end && begins.slice(0, 10) !== end.slice(0, 10))
   const continuous = multiday && /\b(?:ininterrumpid[oa]|sin interrupciones|abierto las 24 horas)\b/i.test(narrative ?? "")
   const sessions = multiday && /\b(?:todos los d[ií]as|cada d[ií]a|lunes a|martes a|s[aá]bados|domingos|podr[aá] visitarse|horarios|funciones)\b|\b\d{1,2}\/\d{1,2}:/i.test(narrative ?? "")
-  const dailyHours = multiday && !continuous
-    ? reportedDailyHours(schedule) ?? reportedDescriptionHours(descriptionLines || narrative) : undefined
+  const dailyHours = multiday && !continuous ? describedHours : undefined
   const subEvents = [schema.subEvent].flat().map(object)
   const explicitSessions = subEvents.flatMap((item) => {
     const start = textValue(item.startDate)
@@ -111,7 +114,7 @@ export function parseAgendaDetail(html: string, url: string): SourceEvent | unde
   })
   const dateLabels = description.find("strong, b").map((_index, element) => $(element).text()).get()
     .filter((label) => /^\s*[·•-]?\s*\d{1,2}\/\d{1,2}\s*:\s*$/.test(label))
-  const datedSessions = !continuous && !dailyHours && !/\b(?:\d{1,2}:\d{2}|\d{1,2}\s*(?:hs?|horas?)\b|horarios?|salvo|excepto)\b/i.test(descriptionLines || narrative || "")
+  const datedSessions = !continuous && !dailyHours && !needsReview && !/\bhorarios?\b/i.test(descriptionText || narrative || "")
     ? reportedDatedSessions(dateLabels, begins, end, times) : undefined
   const id = $(".em-event-single").attr("class")?.match(/\bem-event-(\d+)\b/)?.[1]
   const canonical = agendaUrl($('link[rel="canonical"]').attr("href"), new URL(url)) ?? url
@@ -125,7 +128,8 @@ export function parseAgendaDetail(html: string, url: string): SourceEvent | unde
     organizer: textValue(object(schema.organizer).name) ?? sections.get("organizador"),
     price: ticket ?? price,
     start: begins, end, schedule, status,
-    dailyHours, sessions: explicitSessions.length === subEvents.length && explicitSessions.length ? explicitSessions : datedSessions,
+    dailyHours, scheduleNeedsReview: multiday && !continuous && needsReview ? true : undefined,
+    sessions: explicitSessions.length === subEvents.length && explicitSessions.length ? explicitSessions : datedSessions,
     timing: continuous ? "continuous" : dailyHours ? "daily" : sessions ? "separate_sessions" : multiday ? "unconfirmed_multiday" : undefined,
     notes: ticket && price && /^gratuito$/i.test(price) ? ["conflicting_price"] : undefined,
   }

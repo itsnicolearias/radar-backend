@@ -55,8 +55,8 @@ export function normalizeSchedule(event: SourceEvent) {
   let endsAt = instant(event.end)
   let scheduleType: ScheduleType = "unknown"
   let sessions: EventSession[] = []
-  const dailyHours = event.dailyHours ?? (spansDays && event.timing !== "continuous"
-    ? reportedDailyHours(event.schedule) ?? reportedDescriptionHours(event.description) : undefined)
+  const dailyHours = !event.scheduleNeedsReview && (event.dailyHours ?? (spansDays && event.timing !== "continuous"
+    ? inspectScheduleDescription(event.description, event.schedule).dailyHours : undefined))
   if (event.sessions?.length) {
     sessions = event.sessions.flatMap(({ start, end }) => session(start, end) ?? [])
     if (sessions.length === event.sessions.length) scheduleType = "specific"
@@ -67,8 +67,8 @@ export function normalizeSchedule(event: SourceEvent) {
   } else if (dailyHours && startDay && endDay) {
     sessions = dailySessions(startDay, endDay, dailyHours)
     if (sessions.length) scheduleType = "daily"
-  } else if (event.timing === "continuous" ||
-      (!spansDays && event.timing !== "separate_sessions" && event.timing !== "unconfirmed_multiday" && event.timing !== "daily")) {
+  } else if (!event.scheduleNeedsReview && (event.timing === "continuous" ||
+      (!spansDays && event.timing !== "separate_sessions" && event.timing !== "unconfirmed_multiday" && event.timing !== "daily"))) {
     if (startsAt && endsAt && endsAt > startsAt) scheduleType = "continuous"
   }
   if (sessions.length) {
@@ -113,18 +113,27 @@ export function reportedDailyHours(text?: string): SourceEvent["dailyHours"] {
   }
 }
 
+export function inspectScheduleDescription(description?: string, schedule?: string) {
+  const normalize = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
+  const parts = (description ?? "").split(/\r?\n|(?<=\.)\s+(?=\p{Lu})/u)
+  const entries = [reportedDailyHours(schedule)]
+  let needsReview = false
 
-export function reportedDescriptionHours(description?: string) {
-  if (!description || /\b(?:excepto|salvo|no abre|no abrira|cerrad[oa]s?)\b/i.test(
-    description.normalize("NFD").replace(/\p{M}/gu, ""),
-  )) return undefined
-
-  const entries = description
-    .split(/\r?\n|(?<=\.)\s+(?=\p{Lu})/u)
-    .flatMap((part) => reportedDailyHours(part) ?? [])
-  if (!entries.length) return undefined
-  const [first] = entries
-  return entries.every((entry) => JSON.stringify(entry) === JSON.stringify(first)) ? first : undefined
+  for (const part of parts) {
+    const hours = reportedDailyHours(part)
+    if (hours) {
+      entries.push(hours)
+      continue
+    }
+    const text = normalize(part)
+    if (/\b(?:excepto|salvo|no abre|no abrira|cerrad[oa]s?)\b/.test(text) ||
+        /\b(?:\d{1,2}:\d{2}|\d{1,2}\s*(?:hs?|horas?)\b|de\s+\d{1,2}\s+a\s+\d{1,2}\b|(?:abre|cierra)\s+a\s+las\s+\d{1,2}\b)/.test(text)) {
+      needsReview = true
+    }
+  }
+  const first = entries.find((entry) => entry !== undefined)
+  if (entries.some((entry) => entry && JSON.stringify(entry) !== JSON.stringify(first))) needsReview = true
+  return { dailyHours: needsReview ? undefined : first, needsReview }
 }
 
 // Dates printed as program labels use the one shared time range only when they cover the published boundaries.

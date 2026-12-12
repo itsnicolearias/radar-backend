@@ -90,6 +90,23 @@ it("reads a separate published hours paragraph without opening the exhibition on
   expect(normalizeEvent(exception)).toMatchObject({ scheduleType: "unknown", issues: ["multiday_schedule_requires_review"] })
 })
 
+it.each([
+  "<p>El 24/12 abre de 8 a 12hs.</p>",
+  "Excepto feriados.",
+  "<section>El 24/12 cierra a las 12.</section>",
+  "<br>El 24/12 abre de 8 a 12",
+])("leaves weekly schedules with an exception for review (%s)", (exception) => {
+  const html = fixture("agenda-exhibition.html").replace(
+    "La exposición se visita de martes a viernes entre las 9 y las 13.",
+    `<p>Días y horarios: lunes a viernes de 8 a 18hs.</p>${exception}`,
+  ).replace("23 octubre, 2026 - 7 febrero, 2027", "17 diciembre, 2026 - 8 enero, 2027")
+  const event = parseAgendaDetail(html, exhibitionUrl)!
+  expect(event.scheduleNeedsReview).toBe(true)
+  expect(normalizeEvent({ ...event, description: "Días y horarios: lunes a viernes de 8 a 18hs" })).toMatchObject({
+    scheduleType: "unknown", schedule: { sessions: [] }, issues: ["multiday_schedule_requires_review"],
+  })
+})
+
 it("can repair a saved description with explicit hours even when the schedule field lacks the weekdays", () => {
   const event = normalizeEvent({
     ...fair(), start: "2026-12-17", end: "2027-01-08", timing: "separate_sessions",
@@ -97,6 +114,12 @@ it("can repair a saved description with explicit hours even when the schedule fi
     description: "Muestra de pesebres y adornos. Días y horarios: lunes a viernes de 8 a 18hs",
   })
   expect(event).toMatchObject({ scheduleType: "daily", startsAt: "2026-12-17T11:00:00.000Z" })
+  const conflicted = normalizeEvent({
+    ...fair(), start: "2026-12-17", end: "2027-01-08", timing: "separate_sessions",
+    schedule: "Días y horarios: lunes a viernes de 8 a 18hs",
+    description: "El 24/12 abre de 8 a 12hs.",
+  })
+  expect(conflicted).toMatchObject({ scheduleType: "unknown", schedule: { sessions: [] } })
 })
 
 it("applies a common published time only to program dates that cover the event boundaries", () => {
@@ -114,7 +137,10 @@ it("applies a common published time only to program dates that cover the event b
       { startsAt: "2026-12-21T21:00:00.000Z", endsAt: "2026-12-21T23:00:00.000Z" },
     ] },
   })
-  for (const incomplete of [html.replace("21/12:", "20/12:"), html.replace("Taller", "Taller a las 17 hs")]) {
+  for (const incomplete of [
+    html.replace("21/12:", "20/12:"), html.replace("Taller", "Taller a las 17 hs"),
+    html.replace("21/12:</strong> Feria</p>", "21/12:</strong> Feria</p>El 21/12 abre de 17 a 19."),
+  ]) {
     expect(normalizeEvent(parseAgendaDetail(incomplete, exhibitionUrl)!)).toMatchObject({ scheduleType: "unknown" })
   }
 })
