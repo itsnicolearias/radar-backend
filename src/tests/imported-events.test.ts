@@ -274,7 +274,7 @@ describe("Official and external event moderation", () => {
       .send({ sourceVerified: true, imageReuseAuthorized: true }).expect(409);
     const published = await request(app).post(approval).set("Authorization", moderator)
       .send({ sourceVerified: true, imageReuseAuthorized: true, reviewedDuplicateIds: [matching] }).expect(200);
-    expect(published.body).toMatchObject({ publicationStatus: "published", lastVerifiedAt: expect.any(String) });
+    expect(published.body).toMatchObject({ publicationStatus: "published", imageAuthorized: true, lastVerifiedAt: expect.any(String) });
 
     await request(app).patch(`${admin}/${id}`).set("Authorization", moderator)
       .send({ imageUrl: null }).expect(200);
@@ -477,6 +477,62 @@ describe("Official and external event moderation", () => {
       await request(app).post(`${admin}/${original!.eventId}/cancel`).set("Authorization", moderator).expect(200);
       expect(await runStoredImport([source])).toMatchObject({ totals: { published: 0 } });
       expect((await Event.findByPk(original!.eventId))?.publicationStatus).toBe("cancelled");
+    } finally {
+      jest.restoreAllMocks();
+    }
+  });
+
+  it("keeps covers private until authorized and returns an authorized cover in Events and Radar", async () => {
+    const sourceName = "agenda-portadas";
+    const origin = "https://municipal.example.org";
+    const media = "https://media.example.org";
+    const imageUrl = `${media}/feria.webp`;
+    const data = importData();
+    let observed: SourceEvent = {
+      externalId: data.externalId, originalUrl: `${origin}/feria`, title: "Muestra con portada",
+      address: "San Martín 1234", start: data.startDate, end: data.endDate, imageUrl, timing: "continuous",
+    };
+    const source = { id: sourceName, list: async () => ({ events: [observed], warnings: [] }) };
+    jest.replaceProperty(config, "eventImportAutoPublishSources", `${sourceName}=${origin}`);
+    const images = jest.replaceProperty(config, "eventImportAutoPublishImageSources", `${sourceName}=${origin}`);
+    const place = {
+      placeId: "geoapify:cover-123", geocodingProvider: "geoapify",
+      location: "San Martín 1234, Santa Fe", latitude: -31.63, longitude: -60.70,
+      city: "Santa Fe", province: "Santa Fe", countryCode: "AR",
+      timezone: "America/Argentina/Buenos_Aires", precision: "exact" as const,
+    };
+    jest.spyOn(geocoding, "searchPlaces").mockResolvedValue({ status: "confirmation_required", results: [place] });
+    try {
+      expect(await runStoredImport([source])).toMatchObject({ totals: { new: 1, published: 1 } });
+      const saved = await Event.unscoped().findOne({ where: { sourceName, externalId: data.externalId } });
+      expect(saved).toMatchObject({ imageUrl: null, importSnapshot: { event: { imageUrl } } });
+      const endpoint = `${events}/${saved!.eventId}`;
+      const detail = () => request(app).get(endpoint).set("Authorization", regular).expect(200);
+      expect((await detail()).body).toMatchObject({ imageUrl: null, imageAuthorized: false });
+      expect((await detail()).body).not.toHaveProperty("importSnapshot");
+
+      images.replaceValue(`${sourceName}=${media}`);
+      expect(await runStoredImport([source])).toMatchObject({ totals: { new: 0, updated: 1 } });
+      expect((await detail()).body).toMatchObject({ imageUrl, imageAuthorized: true });
+      const nearby = await request(app).get("/api/radar/nearby?latitude=-31.63&longitude=-60.70&radius=1000")
+        .set("Authorization", regular).expect(200);
+      expect(nearby.body.data.events).toEqual(expect.arrayContaining([
+        expect.objectContaining({ eventId: saved!.eventId, imageUrl, imageAuthorized: true }),
+      ]));
+
+      const replacement = "https://example.org/editorial.webp";
+      await request(app).patch(`${admin}/${saved!.eventId}`).set("Authorization", moderator)
+        .send({ imageUrl: replacement }).expect(200);
+      await request(app).post(`${admin}/${saved!.eventId}/approve`).set("Authorization", moderator)
+        .send({ sourceVerified: true, imageReuseAuthorized: true }).expect(200);
+      observed = { ...observed, imageUrl: `${media}/new.webp` };
+      await runStoredImport([source]);
+      expect((await detail()).body).toMatchObject({ imageUrl: replacement, imageAuthorized: true });
+
+      observed = { ...observed, externalId: randomUUID(), originalUrl: `${origin}/cine`, title: "Cine con portada" };
+      expect(await runStoredImport([source])).toMatchObject({ totals: { new: 1, published: 1 } });
+      const createdWithImage = await Event.findOne({ where: { sourceName, externalId: observed.externalId } });
+      expect(createdWithImage?.toJSON()).toMatchObject({ imageUrl: observed.imageUrl, imageAuthorized: true });
     } finally {
       jest.restoreAllMocks();
     }

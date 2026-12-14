@@ -37,6 +37,7 @@ class Event extends Model<EventAttributes, EventCreationAttributes> implements E
   declare organizerName: string | null
   declare publicationStatus: EventAttributes["publicationStatus"]
   declare imageUrl: string | null
+  declare readonly imageAuthorized: boolean
   declare lastVerifiedAt: Date | null
   declare ticketUrl: string | null
   declare currency: string | null
@@ -176,6 +177,13 @@ Event.init(
     imageUrl: {
       type: DataTypes.TEXT,
       field: "image_url",
+    },
+    imageAuthorized: {
+      type: DataTypes.VIRTUAL(DataTypes.BOOLEAN, ["imageUrl", "publicationStatus", "sourceType"]),
+      get() {
+        return Boolean(this.getDataValue("imageUrl") && this.getDataValue("sourceType") !== "user" &&
+          this.getDataValue("publicationStatus") === "published")
+      },
     },
     lastVerifiedAt: {
       type: DataTypes.DATE,

@@ -328,3 +328,28 @@ it("applies robots rules on a configured origin and blocks redirects to other do
     request.mockRestore()
   }
 })
+
+it("finds the Agenda cover and uses the designated image when structured metadata is invalid", () => {
+  const html = fixture("agenda-exhibition.html").replace(
+    '<h1 class="evento-titulo">', '<div class="evento-imagen"><img src="/uploads/feria.webp"></div><h1 class="evento-titulo">',
+  )
+  const meta = (image: unknown) => `<script type="application/ld+json">${JSON.stringify({ "@type": "Event", image })}</script>`
+  expect(parseAgendaDetail(html + meta([{ contentUrl: "/uploads/oficial.webp" }]), exhibitionUrl)?.imageUrl)
+    .toBe("https://agenda.santafeciudad.gov.ar/uploads/oficial.webp")
+  expect(parseAgendaDetail(html + meta(["https://user@example.org/photo.png", "http://example.org/cover.png"]), exhibitionUrl)?.imageUrl)
+    .toBe("https://agenda.santafeciudad.gov.ar/uploads/feria.webp")
+  expect(parseAgendaDetail(fixture("agenda-exhibition.html"), exhibitionUrl)?.imageUrl).toBeUndefined()
+})
+
+it("finds the featured cover on a Capital Cultural proposal", async () => {
+  const venue = fixture("culture-venue.html").replace(
+    '<h2 class="ccp-modal__title">', '<img class="ccp-modal__image" data-src="/capitalcultural/uploads/cover.webp"><h2 class="ccp-modal__title">',
+  )
+  const read = source({
+    [cultureHome]: `<section id="agenda"><a class="cci-card" href="${proposalUrl}"></a></section>`,
+    [venueUrl]: venue,
+    [apiUrl]: fixture("culture-proposal.json"),
+  })
+  expect((await capitalCulturalAdapter(read).list()).events[0].imageUrl)
+    .toBe("https://www.santafeciudad.gov.ar/capitalcultural/uploads/cover.webp")
+})

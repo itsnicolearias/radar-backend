@@ -63,6 +63,7 @@ export const config = {
 
   // Municipal event imports
   eventImportAutoPublishSources: process.env.EVENT_IMPORT_AUTO_PUBLISH_SOURCES?.trim() ?? "",
+  eventImportAutoPublishImageSources: process.env.EVENT_IMPORT_AUTO_PUBLISH_IMAGE_SOURCES?.trim() ?? "",
   eventImportCategoryMap: process.env.EVENT_IMPORT_CATEGORY_MAP?.trim() ?? "",
   eventImportSourcesEnabled: process.env.EVENT_IMPORT_SOURCES_ENABLED === "true",
   eventImportScheduleEnabled: process.env.EVENT_IMPORT_SCHEDULE_ENABLED === "true",

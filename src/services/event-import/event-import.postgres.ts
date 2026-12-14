@@ -124,7 +124,7 @@ class PostgresImportStore implements ImportStore {
     if (!locked) throw new Error("Imported event disappeared before its observation was saved")
     const previous = locked.importSnapshot as Draft | null
     const closed = locked.publicationStatus === "rejected" || locked.publicationStatus === "cancelled"
-    const { patch, managed } = mergeFields(locked, draft, category, previous ?? undefined, created)
+    const { patch, managed } = mergeFields(locked, draft, category, previous ?? undefined, created, this.policy.authorizedImage(draft))
     let changed = !closed && Object.keys(patch).length > 0
     if (changed) await locked.update(patch, { transaction: this.transaction })
 
