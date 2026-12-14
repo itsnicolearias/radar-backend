@@ -12,6 +12,7 @@ export interface SourceEvent {
   end?: string
   schedule?: string
   timing?: "continuous" | "daily" | "separate_sessions" | "unconfirmed_multiday"
+  scheduleNeedsReview?: boolean
   dailyHours?: { start: string; end: string; weekdays?: number[] }
   sessions?: { start: string; end: string }[]
   notes?: string[]

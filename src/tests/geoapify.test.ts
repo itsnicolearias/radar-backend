@@ -53,21 +53,31 @@ it("prioritizes Argentina and the chosen city while keeping international named 
       results: [
         { ...fixture, place_id: "mx1", city: "Santa Fe", state: "Ciudad de México", country_code: "mx" },
         { ...fixture, place_id: "ar2", city: "Rosario" },
-        fixture,
+        { ...fixture, city: "Santa Fe de la Vera Cruz" },
         fixture,
       ],
     })
   )
   const places = await provider().search(query)
   expect(places.map((place) => place.placeId)).toEqual(["geoapify:51b5f5419", "geoapify:ar2", "geoapify:mx1"])
-  expect(places[0]).toEqual(normalized)
+  expect(places[0]).toEqual({ ...normalized, city: "Santa Fe de la Vera Cruz" })
   const url = new URL(String(fetch.mock.calls[0][0]))
   expect(url.pathname).toBe("/v1/geocode/search")
   expect(Object.fromEntries(url.searchParams)).toMatchObject({
-    bias: "countrycode:ar",
-    text: "Estación Belgrano, Santa Fe, Santa Fe",
+    bias: "proximity:-60.70,-31.63",
+    text: "Estación Belgrano, Santa Fe, Argentina",
     type: "amenity",
   })
+  expect(url.searchParams.has("filter")).toBe(false)
+})
+
+it("sends a partial place name unchanged with a proximity bias for Santa Fe Capital", async () => {
+  const fetch = jest.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ results: [fixture] }))
+  expect(await provider().autocomplete({ ...query, address: "Estac" })).toEqual([normalized])
+  const url = new URL(String(fetch.mock.calls[0][0]))
+  expect(url.pathname).toBe("/v1/geocode/autocomplete")
+  expect(url.searchParams.get("text")).toBe("Estac")
+  expect(url.searchParams.get("bias")).toBe("proximity:-60.70,-31.63")
   expect(url.searchParams.has("filter")).toBe(false)
 })
 
