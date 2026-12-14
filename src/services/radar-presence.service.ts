@@ -1,4 +1,5 @@
 import { QueryTypes } from "sequelize";
+import { config } from "../config/config";
 import { sequelize } from "../models";
 import type User from "../models/user.model";
 import type { GeoQueryInput } from "../schemas/geo.schema";
@@ -19,12 +20,13 @@ type Watch = {
 const watches = new Map<string, Watch>();
 const presenceUpdates = new Map<string, Promise<void>>();
 
-export const visibleRadarUsers = {
-  accountType: "personal",
-  isVerified: true,
-  isVisible: true,
-  invisibleMode: false,
-} as const;
+export function radarVerificationFilter() {
+  return config.radarAllowUnverifiedUsers ? {} : { isVerified: true };
+}
+
+export function canParticipateInRadar(user: User) {
+  return user.isVerified || config.radarAllowUnverifiedUsers;
+}
 
 export function radarPresence(user: User): Presence {
   const latitude = decimalToNumber(user.lastLatitude);
@@ -33,7 +35,7 @@ export function radarPresence(user: User): Presence {
     && longitude != null && Math.abs(longitude) <= 180;
   return {
     userId: user.userId,
-    visible: user.isVerified === true && user.isVisible === true && user.invisibleMode === false,
+    visible: canParticipateInRadar(user) && user.isVisible === true && user.invisibleMode === false,
     coordinates: hasLocation ? { latitude, longitude } : null,
   };
 }

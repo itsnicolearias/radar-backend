@@ -33,7 +33,11 @@ export function importPolicy() {
       if (draft.unavailable) reasons.push("source_unavailable")
       if (draft.event.status === "cancelled" || draft.event.status === "postponed") reasons.push(`source_${draft.event.status}`)
       if (event.imageUrl) reasons.push("image_requires_manual_authorization")
-      if (draft.scheduleType === "unknown" || !event.scheduleType || event.scheduleType === "unknown") reasons.push("schedule_unconfirmed")
+      if (draft.scheduleType === "unknown" || !event.scheduleType || event.scheduleType === "unknown") {
+        reasons.push("schedule_unconfirmed")
+        if (!event.startDate && !draft.startsAt) reasons.push(draft.event.start ? "start_time_missing_or_invalid" : "start_missing")
+        if (!event.endDate && !draft.endsAt) reasons.push(draft.event.end ? "end_time_missing_or_invalid" : "end_missing")
+      }
       if (!event.locationSource) {
         reasons.push("location_not_verified")
         const result = draft.geocodingResult

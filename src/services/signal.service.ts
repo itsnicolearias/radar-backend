@@ -2,12 +2,13 @@ import Signal from '../models/signal.model';
 import User from '../models/user.model';
 import { Profile, sequelize } from '../models';
 import { QueryTypes } from 'sequelize';
+import { config } from '../config/config';
 import boom, { badRequest } from '@hapi/boom';
 import type { ISignalResponse } from '../interfaces/signal.interface';
 import type { GeoQueryInput } from '../schemas/geo.schema';
 import type { OpenSignalInput } from '../schemas/signal.schema';
 import { getMaxSearchRadius } from './subscription-radius.service';
-import { radarPresence, visibleRadarUsers } from './radar-presence.service';
+import { radarPresence } from './radar-presence.service';
 
 const SIGNAL_LIFETIME = 24 * 60 * 60 * 1000;
 
@@ -40,7 +41,8 @@ class SignalService {
           GROUP BY sender_id
         ) latest ON latest.sender_id = s.sender_id AND latest.max_created_at = s.created_at
         WHERE u.account_type = 'personal'
-          AND u.is_verified IS TRUE AND u.is_visible IS TRUE AND u.invisible_mode IS FALSE
+          AND (:allowUnverified OR u.is_verified IS TRUE)
+          AND u.is_visible IS TRUE AND u.invisible_mode IS FALSE
           AND u.last_latitude BETWEEN -90 AND 90 AND u.last_longitude BETWEEN -180 AND 180
           AND ST_DWithin(
           ST_MakePoint(:lng, :lat)::geography,
@@ -56,6 +58,7 @@ class SignalService {
           lat: latitude,
           radius,
           since: twentyFourHoursAgo,
+          allowUnverified: config.radarAllowUnverifiedUsers,
         },
         type: QueryTypes.SELECT,
         nest: true,
@@ -119,7 +122,7 @@ class SignalService {
 
       const viewer = await User.scope('personal').findByPk(viewerId, { transaction });
       if (!viewer || !radarPresence(viewer).visible) throw boom.forbidden('Radar is unavailable');
-      const maxRadius = await getMaxSearchRadius(viewerId);
+      const maxRadius = await getMaxSearchRadius(viewerId, transaction);
       const coordinates = position ?? radarPresence(viewer).coordinates;
       const latitude = coordinates?.latitude;
       const longitude = coordinates?.longitude;
@@ -130,8 +133,9 @@ class SignalService {
 
       const [sender] = await sequelize.query<{ user_id: string }>(`
         SELECT user_id FROM users
-        WHERE user_id = :senderId AND account_type = :accountType
-          AND is_verified = :isVerified AND is_visible = :isVisible AND invisible_mode = :invisibleMode
+        WHERE user_id = :senderId AND account_type = 'personal'
+          AND (:allowUnverified OR is_verified IS TRUE)
+          AND is_visible IS TRUE AND invisible_mode IS FALSE
           AND last_latitude BETWEEN -90 AND 90 AND last_longitude BETWEEN -180 AND 180
           AND ST_DWithin(ST_MakePoint(last_longitude, last_latitude)::geography,
                          ST_MakePoint(:longitude, :latitude)::geography, :radius)
@@ -139,7 +143,7 @@ class SignalService {
       `, {
         type: QueryTypes.SELECT,
         transaction,
-        replacements: { senderId: signal.senderId, ...visibleRadarUsers, latitude, longitude, radius },
+        replacements: { senderId: signal.senderId, allowUnverified: config.radarAllowUnverifiedUsers, latitude, longitude, radius },
       });
       if (!sender) throw boom.notFound('Signal not found');
 

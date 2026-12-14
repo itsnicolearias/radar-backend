@@ -1,14 +1,15 @@
-import { Op } from "sequelize";
+import { Op, type Transaction } from "sequelize";
 import { Subscription, SubscriptionPlan } from "../models";
 import { forbidden } from "../utils/errors";
 
 const FREE_RADIUS_METERS = 10_000;
 
-export async function getMaxSearchRadius(userId?: string) {
+export async function getMaxSearchRadius(userId?: string, transaction?: Transaction) {
   let maxRadius = FREE_RADIUS_METERS;
   if (userId) {
     const now = new Date();
     const subscription = await Subscription.findOne({
+      transaction,
       where: {
         userId,
         status: "active",
