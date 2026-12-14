@@ -52,7 +52,7 @@ export async function updateRadarUser(user: User, data: UpdateUserInput, transac
   const willHaveDisplayName = Boolean((data.displayName ?? user.displayName)?.trim());
   let isVisible = user.isVisible;
   if (data.invisibleMode !== undefined || firstDisplayName) {
-    isVisible = user.isVerified && willHaveDisplayName && !invisibleMode;
+    isVisible = willHaveDisplayName && !invisibleMode;
   }
 
   await user.update({ ...data, invisibleMode, isVisible }, {

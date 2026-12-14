@@ -32,9 +32,9 @@ export const sendMessage = async (senderId: string, data: SendMessageInput): Pro
 
   let signal: Signal | null = null;
   if (data.signalId) {
-    if (!sender.isVisible) {
+    /*if (!sender.isVisible) {
       throw badRequest("You cannot reply to signals while invisible");
-    }
+    } */
 
     if (sender.lastLatitude == null || sender.lastLongitude == null) {
       throw badRequest("Your location is not available");

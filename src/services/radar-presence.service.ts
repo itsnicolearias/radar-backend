@@ -33,7 +33,7 @@ export function radarPresence(user: User): Presence {
     && longitude != null && Math.abs(longitude) <= 180;
   return {
     userId: user.userId,
-    visible: user.isVerified === true && user.isVisible === true && user.invisibleMode === false,
+    visible: user.isVisible === true && user.invisibleMode === false,
     coordinates: hasLocation ? { latitude, longitude } : null,
   };
 }
