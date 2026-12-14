@@ -2,9 +2,28 @@ import { Router } from "express"
 import * as userController from "../controllers/user.controller"
 import { authenticate } from "../middlewares/auth.middleware"
 import { validate } from "../middlewares/validation.middleware"
-import { updateLocationSchema, updateUserSchema, toggleVisibilitySchema, userSearchSchema } from "../schemas/user.schema"
+import {
+  updateLocationSchema,
+  updateUserSchema,
+  toggleVisibilitySchema,
+  userSearchSchema,
+} from "../schemas/user.schema"
+
+import type { AuthRequest } from "../middlewares/auth.middleware"
+import { revokePresence } from "../services/radar-presence.service"
+import { completeOnboarding } from "../services/user.service"
 
 const router = Router()
+router.delete("/location", authenticate, (req: AuthRequest, res, next) => {
+  revokePresence(req.user!.userId, req.user!.sessionId ?? "legacy")
+    .then(() => res.sendStatus(204))
+    .catch(next)
+})
+router.patch("/onboarding/complete", authenticate, (req: AuthRequest, res, next) => {
+  completeOnboarding(req.user!.userId)
+    .then((data) => res.json({ success: true, data }))
+    .catch(next)
+})
 
 /**
  * @swagger

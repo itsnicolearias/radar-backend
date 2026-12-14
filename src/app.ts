@@ -1,7 +1,7 @@
 import express, { type Application, type Request, type Response, type NextFunction } from "express"
 import cors from "cors"
 import dotenv from "dotenv"
-import morgan from "morgan"
+
 import swaggerUi from "swagger-ui-express"
 import routes from "./routes"
 import { handleError } from "./utils/errors"
@@ -13,37 +13,27 @@ dotenv.config()
 
 const app: Application = express()
 
+app.get("/api/openapi.json", (_req, res) => res.json(swaggerSpec))
 app.use("/api/docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec))
-
-app.use(
-  morgan("combined", {
-    stream: {
-      write: (message: string) => {
-        logger.info(message.trim())
-      },
-    },
-  })
-)
 
 const whiteList: RegExp[] = [
   new RegExp(config.clientUrl), // convierte el string en RegExp
   new RegExp("localhost:3000$"),
   new RegExp("localhost:8081$"),
-];
+]
 
 const options: cors.CorsOptions = {
   methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
   origin: whiteList,
   credentials: true,
-};
-
+}
 
 app.use(cors(options))
 app.use(express.json())
 app.use(express.urlencoded({ extended: true }))
 
-app.use((req: Request, _res: Response, next: NextFunction) => {
-  logger.info(`${req.method} ${req.path}`)
+app.use((_req: Request, _res: Response, next: NextFunction) => {
+  _res.set("Cache-Control", "no-store")
   next()
 })
 
@@ -67,17 +57,27 @@ app.use((_req: Request, res: Response) => {
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 app.use((error: unknown, req: Request, res: Response, _next: NextFunction) => {
   const boomError = handleError(error as Error)
+  const fallback: Record<number, string> = {
+    400: "BAD_REQUEST",
+    401: "UNAUTHORIZED",
+    403: "FORBIDDEN",
+    404: "NOT_FOUND",
+    409: "CONFLICT",
+    422: "VALIDATION_ERROR",
+    429: "RATE_LIMIT",
+  }
+  const code = boomError.data?.code ?? fallback[boomError.output.statusCode] ?? "INTERNAL_ERROR"
 
   logger.error("Error occurred", {
-    path: req.path,
+    path: req.route?.path,
     method: req.method,
-    error: boomError.message,
+    code,
   })
 
   res.status(boomError.output.statusCode).json({
     success: false,
     message: boomError.message,
-    ...(process.env.NODE_ENV === "development" && { stack: error instanceof Error ? error.stack : null }),
+    code,
   })
 })
 

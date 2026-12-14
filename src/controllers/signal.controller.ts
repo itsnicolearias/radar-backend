@@ -9,7 +9,7 @@ class SignalController {
     try {
       const { note } = req.body;
 
-      const signal = await SignalService.createSignal(req.user!.userId, note);
+      const signal = await SignalService.createSignal(req.user!.userId, note,req.user!.sessionId);
 
       res.status(201).json(signal);
     } catch (error) {
@@ -20,7 +20,7 @@ class SignalController {
   async getSignalById(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const signalId = parseSignalId(req.params.id);
-      const signal = await SignalService.getSignalById(signalId, req.user!.userId);
+      const signal = await SignalService.getSignalById(signalId, req.user!.userId,req.user!.sessionId);
 
       res.status(200).json(signal);
     } catch (error) {
@@ -33,7 +33,7 @@ class SignalController {
       const signalId = parseSignalId(req.params.id);
       const opening = openSignalSchema.safeParse(req.body);
       if (!opening.success) throw validationError('Invalid signal opening');
-      await SignalService.registerSignalView(signalId, req.user!.userId, opening.data);
+      await SignalService.registerSignalView(signalId, req.user!.userId, opening.data,req.user!.sessionId);
       res.json({ success: true });
     } catch (error) {
       next(error);

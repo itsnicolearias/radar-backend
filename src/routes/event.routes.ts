@@ -1,18 +1,74 @@
-import { Router } from "express";
-import eventController from "../controllers/event.controller";
-import { eventIdSchema } from "../schemas/event.schema";
-import { badRequest } from "../utils/errors";
-import { geocodedEventRateLimit } from "../middlewares/place-rate-limit.middleware";
-import { authenticate } from "../middlewares/auth.middleware";
+import { Router } from "express"
+import eventController from "../controllers/event.controller"
+import { eventIdSchema } from "../schemas/event.schema"
+import { badRequest } from "../utils/errors"
+import { geocodedEventRateLimit } from "../middlewares/place-rate-limit.middleware"
+import { authenticate } from "../middlewares/auth.middleware"
 
-const router = Router();
+import { cancelPlan, planAccess, reportEvent, reviewReports } from "../services/plan.service"
+import { requireEventModerator } from "../middlewares/event-moderator.middleware"
+import type { AuthRequest } from "../middlewares/auth.middleware"
+import eventService from "../services/event.service"
+import type { RequestHandler } from "express"
+
+const router = Router()
+const optional: RequestHandler = (req, res, next) =>
+  req.headers.authorization === undefined ? next() : authenticate(req, res, next)
+function action(handler: (_eventId: string, _userId: string, _req: AuthRequest) => Promise<unknown>): RequestHandler {
+  return (req: AuthRequest, res, next) => {
+    handler(req.params.eventId, req.user!.userId, req)
+      .then((result) => (result === undefined ? res.status(204).end() : res.json(result)))
+      .catch(next)
+  }
+}
+router.get(
+  "/reports",
+  authenticate,
+  requireEventModerator,
+  action((_, id) => reviewReports(id))
+)
+router.patch(
+  "/reports/:reportId",
+  authenticate,
+  requireEventModerator,
+  action(async (_, id, req) => {
+    if (!eventIdSchema.safeParse(req.params.reportId).success) throw badRequest()
+    return reviewReports(id, req.params.reportId)
+  })
+)
+router.post(
+  "/:eventId/join",
+  authenticate,
+  action((id, user) => eventService.participation(id, user, true))
+)
+router.delete(
+  "/:eventId/join",
+  authenticate,
+  action((id, user) => eventService.participation(id, user, false))
+)
+router.post("/:eventId/cancel", authenticate, action(cancelPlan))
+router.get(
+  "/:eventId/participants",
+  authenticate,
+  action((id, user) => planAccess(id, user, false))
+)
+router.get(
+  "/:eventId/whatsapp",
+  authenticate,
+  action((id, user) => planAccess(id, user, true))
+)
+router.post(
+  "/:eventId/report",
+  authenticate,
+  action((id, user, req) => reportEvent(id, user, req.body?.reason))
+)
 
 router.param("eventId", (_req, _res, next, eventId) => {
   if (!eventIdSchema.safeParse(eventId).success) {
-    return next(badRequest("eventId must be a UUID"));
+    return next(badRequest("eventId must be a UUID"))
   }
-  return next();
-});
+  return next()
+})
 
 /**
  * @swagger
@@ -35,16 +91,26 @@ router.param("eventId", (_req, _res, next, eventId) => {
  *           application/json:
  *             schema:
  *               $ref: '#/components/schemas/Event'
+ *       409:
+ *         $ref: '#/components/responses/PlanConflict'
  *       422:
  *         description: Invalid event data
  *   get:
  *     summary: List upcoming and in-progress events
- *     description: Public events are available to everyone. A valid token also includes the organizer's private events. Results are ordered by distance then event ID when geographic filters are supplied, and by event ID otherwise.
+ *     description: Public by default. Owned and joined require authentication. Sorted by distance with GPS or next active session, then event ID. Date bounds are inclusive in local time. Guests receive up to 50 rows per page.
  *     security:
  *       - {}
  *       - bearerAuth: []
  *     tags: [Events]
  *     parameters:
+ *       - { in: query, name: eventType, schema: { type: string, enum: [event, plan] } }
+ *       - { in: query, name: scope, schema: { type: string, enum: [public, organized, joined] } }
+ *       - { in: query, name: city, schema: { type: string }, example: Santa Fe }
+ *       - { in: query, name: zone, schema: { type: string } }
+ *       - { in: query, name: availability, schema: { type: string, enum: [open, full] } }
+ *       - { in: query, name: day, schema: { type: string, format: date } }
+ *       - { in: query, name: from, schema: { type: string, format: date } }
+ *       - { in: query, name: to, schema: { type: string, format: date } }
  *       - in: query
  *         name: latitude
  *         description: Origin latitude. Supply latitude, longitude and radius together.
@@ -88,7 +154,7 @@ router.param("eventId", (_req, _res, next, eventId) => {
  *           default: 10
  *       - in: query
  *         name: all
- *         description: Return a filtered array without pagination when true.
+ *         description: Legacy array including own private activities with authentication. Guests get pages of 50.
  *         schema:
  *           type: boolean
  *           default: false
@@ -118,25 +184,15 @@ router.param("eventId", (_req, _res, next, eventId) => {
  *       403:
  *         description: The radius exceeds the subscription plan limit.
  */
-router.post(
-  "/",
-  authenticate,
-  geocodedEventRateLimit,
-  eventController.create
-);
-router.get(
-  "/",
-  (req, res, next) => req.headers.authorization === undefined
-    ? next()
-    : authenticate(req, res, next),
-  eventController.findAll
-);
+router.post("/", authenticate, geocodedEventRateLimit, eventController.create)
+router.get("/", optional, eventController.findAll)
 
 /**
  * @swagger
  * /api/events/{eventId}:
  *   get:
  *     summary: Get a visible event by ID
+ *     security: [{}, { bearerAuth: [] }]
  *     tags: [Events]
  *     parameters:
  *       - in: path
@@ -173,6 +229,11 @@ router.get(
  *         application/json:
  *           schema:
  *             type: object
+ *             properties:
+ *               maxAttendees: { type: integer }
+ *               zone: { type: string, nullable: true }
+ *               imageUrl: { type: string, format: uri, nullable: true }
+ *               whatsappGroupUrl: { type: string, format: uri, nullable: true, writeOnly: true }
  *             description: A subset of event fields. If changing location, supply one complete location variant from CreateEvent. Provided dates are validated against stored dates.
  *     responses:
  *       200:
@@ -185,6 +246,8 @@ router.get(
  *         description: The requester does not own this public event
  *       404:
  *         description: Event not found
+ *       409:
+ *         $ref: '#/components/responses/PlanConflict'
  *       422:
  *         description: Invalid event data
  *   delete:
@@ -204,14 +267,9 @@ router.get(
  *       404:
  *         description: The event was not found
  */
-router.get("/:eventId", authenticate, eventController.findById);
-router.put(
-  "/:eventId",
-  authenticate,
-  geocodedEventRateLimit,
-  eventController.update
-);
-router.delete("/:eventId", authenticate, eventController.delete);
+router.get("/:eventId", optional, eventController.findById)
+router.put("/:eventId", authenticate, geocodedEventRateLimit, eventController.update)
+router.delete("/:eventId", authenticate, eventController.delete)
 
 /**
  * @swagger
@@ -269,20 +327,8 @@ router.delete("/:eventId", authenticate, eventController.delete);
  *       404:
  *         description: The event was not found
  */
-router.post(
-  "/:eventId/interest",
-  authenticate,
-  eventController.addInterest
-);
-router.delete(
-  "/:eventId/interest",
-  authenticate,
-  eventController.removeInterest
-);
-router.get(
-  "/:eventId/interest",
-  authenticate,
-  eventController.findInterestedUsers
-);
+router.post("/:eventId/interest", authenticate, eventController.addInterest)
+router.delete("/:eventId/interest", authenticate, eventController.removeInterest)
+router.get("/:eventId/interest", authenticate, eventController.findInterestedUsers)
 
-export default router;
+export default router

@@ -3,6 +3,8 @@ import { config } from "../config/config"
 import { badRequest } from "@hapi/boom"
 
 export interface JwtPayload {
+  sessionVersion?: number
+  sessionId?: string
   userId: string
   email: string
   firstName: string

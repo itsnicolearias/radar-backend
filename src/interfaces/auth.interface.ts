@@ -10,6 +10,9 @@ export interface IAuthResponse {
     birthDate: Date | null
     language?: string
     username?: string | null
+    onboardingCompletedAt?: Date | null
+    invisibleMode?: boolean
+    isVisible?: boolean
     radarInvitePending?: boolean
   }
 }

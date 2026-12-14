@@ -1,17 +1,15 @@
 import { randomUUID } from "node:crypto";
-import type { Client } from "pg";
-import type { Model, ModelStatic } from "sequelize";
+import * as setup from "./setup";
 import request from "supertest";
 import app from "../app";
 import { sendEmail } from "../config/email";
-import { sequelize, Profile, Subscription, SubscriptionPlan, User } from "../models";
+import { Profile, Subscription, SubscriptionPlan, User } from "../models";
 import { generateToken } from "../utils/jwt";
 
 jest.mock("../config/email", () => ({
   sendEmail: jest.fn().mockResolvedValue(undefined),
 }));
 
-const schema = `radar_verification_${randomUUID().replace(/-/g, "")}`;
 const flag = "RADAR_ALLOW_UNVERIFIED_USERS";
 const origin = { latitude: -31.63, longitude: -60.70, radius: 1000 };
 const radar = "/api/radar/nearby";
@@ -48,30 +46,15 @@ async function finishProfile(user: User) {
   await request(app).patch("/api/users").set("Authorization", auth(user))
     .send({ displayName: user.firstName }).expect(200);
   await request(app).patch("/api/users/location").set("Authorization", auth(user))
-    .send({ latitude: origin.latitude, longitude: origin.longitude }).expect(200);
+    .send({ latitude: origin.latitude, longitude: origin.longitude }).expect(user.isVerified || process.env[flag]==="true"?200:403);
   await user.reload();
 }
 
 beforeAll(async () => {
-  sequelize.addHook("afterConnect", async (client: Client) => {
-    await client.query(`SET search_path TO "${schema}", public`);
-  });
-  await sequelize.query(`CREATE SCHEMA "${schema}"`);
-  const models = sequelize.modelManager.getModelsTopoSortedByForeignKey();
-  if (!models) throw new Error("Test models contain circular foreign keys");
-  for (const model of models.reverse() as ModelStatic<Model>[]) {
-    await model.schema(schema).sync();
-  }
-  freePlan = await SubscriptionPlan.create({ name: "Free", price: 0, features: {}, isActive: true });
-}, 30000);
-
-afterAll(async () => {
-  try {
-    await sequelize.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
-  } finally {
-    await sequelize.close();
-  }
-});
+  await setup.beforeAll();
+  freePlan=await SubscriptionPlan.findOne({where:{name:"Free"},rejectOnEmpty:true});
+},30000);
+afterAll(setup.afterAll);
 
 let previousFlag: string | undefined;
 
@@ -83,7 +66,7 @@ beforeEach(() => {
 afterEach(async () => {
   if (previousFlag === undefined) delete process.env[flag];
   else process.env[flag] = previousFlag;
-  await sequelize.query(`TRUNCATE "${schema}".users CASCADE`);
+  await setup.afterEach();
 });
 
 it.each([
@@ -143,17 +126,17 @@ it("preserves visibility and distance filters and restores the previous policy w
   const distant = await createUser(false);
   for (const user of [verified, pending, hidden, distant]) await finishProfile(user);
   await hidden.update({ invisibleMode: true });
-  await distant.update({ lastLatitude: 0 });
+  await request(app).patch("/api/users/location").set("Authorization",auth(distant)).send({latitude:0,longitude:0}).expect(200);
 
   const enabled = await nearby(verified);
   expect(enabled.body.data.users.map((user: User) => user.userId)).toEqual([pending.userId]);
 
   process.env[flag] = "false";
   expect((await nearby(verified)).body.data.users).toEqual([]);
-  expect((await nearby(pending)).body.data.users.map((user: User) => user.userId)).toEqual([verified.userId]);
+  expect((await nearby(pending)).body.data.users).toEqual([]);
   const newPending = await createUser(false);
   await finishProfile(newPending);
-  expect(newPending.isVisible).toBe(false);
+  expect((await nearby(newPending)).body.data.users).toEqual([]);
 
   delete process.env[flag];
   expect((await nearby(verified)).body.data.users).toEqual([]);

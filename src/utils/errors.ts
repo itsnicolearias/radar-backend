@@ -23,7 +23,7 @@ export const handleError = (error: Error) => {
   }
 
   // eslint-disable-next-line no-console
-  console.error("Unexpected error:", error)
+  console.error("Unexpected error:", error.name)
   return Boom.internal("An unexpected error occurred")
 }
 
@@ -43,8 +43,8 @@ export const forbidden = (message = "Forbidden") => {
   return Boom.forbidden(message)
 }
 
-export const conflict = (message = "Conflict") => {
-  return Boom.conflict(message)
+export const conflict = (message = "Conflict", code = "CONFLICT") => {
+  return Boom.conflict(message, { code })
 }
 
 export const validationError = (message = "Validation error") => {

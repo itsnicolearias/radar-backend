@@ -1,8 +1,13 @@
 import request from "supertest"
 import app from "../app"
-import "../tests/setup"
+import * as setup from "./setup"
 
-describe.skip("Profile Endpoints", () => {
+jest.mock("../config/email", () => ({ sendEmail: jest.fn().mockResolvedValue(undefined) }))
+
+describe("Profile Endpoints", () => {
+  beforeAll(setup.beforeAll)
+  afterAll(setup.afterAll)
+  afterEach(setup.afterEach)
   let authToken: string
   let userId: string
 
@@ -19,8 +24,8 @@ describe.skip("Profile Endpoints", () => {
     userId = registerResponse.body.data.user.userId
   })
 
-  describe("POST /api/profiles", () => {
-    it("should create a profile successfully", async () => {
+  describe("PATCH /api/profile", () => {
+    it("should update a profile successfully", async () => {
       const profileData = {
         bio: "Software developer passionate about technology",
         age: 28,
@@ -33,15 +38,15 @@ describe.skip("Profile Endpoints", () => {
       }
 
       const response = await request(app)
-        .post("/api/profiles")
+        .patch("/api/profile")
         .set("Authorization", `Bearer ${authToken}`)
-        .send(profileData)
-        .expect(201)
+        .send({ Profile: profileData })
+        .expect(200)
 
       expect(response.body.success).toBe(true)
-      expect(response.body.data.bio).toBe(profileData.bio)
-      expect(response.body.data.age).toBe(profileData.age)
-      expect(response.body.data.interests).toEqual(profileData.interests)
+      expect(response.body.data.Profile.bio).toBe(profileData.bio)
+      expect(response.body.data.Profile.age).toBe(profileData.age)
+      expect(response.body.data.Profile.interests).toEqual(profileData.interests)
     })
 
     it("should fail without authentication", async () => {
@@ -50,13 +55,13 @@ describe.skip("Profile Endpoints", () => {
         age: 25,
       }
 
-      const response = await request(app).post("/api/profiles").send(profileData).expect(401)
+      const response = await request(app).patch("/api/profile").send({ Profile: profileData }).expect(401)
 
       expect(response.body.success).toBe(false)
     })
   })
 
-  describe("GET /api/profiles/:userId", () => {
+  describe("GET /api/profile", () => {
     beforeEach(async () => {
       const profileData = {
         bio: "Test bio",
@@ -64,14 +69,14 @@ describe.skip("Profile Endpoints", () => {
         country: "Canada",
       }
 
-      await request(app).post("/api/profiles").set("Authorization", `Bearer ${authToken}`).send(profileData)
+      await request(app)
+        .patch("/api/profile")
+        .set("Authorization", `Bearer ${authToken}`)
+        .send({ Profile: profileData })
     })
 
-    it("should get profile by user ID", async () => {
-      const response = await request(app)
-        .get(`/api/profiles/${userId}`)
-        .set("Authorization", `Bearer ${authToken}`)
-        .expect(200)
+    it("should get own profile", async () => {
+      const response = await request(app).get("/api/profile").set("Authorization", `Bearer ${authToken}`).expect(200)
 
       expect(response.body.success).toBe(true)
       expect(response.body.data.userId).toBe(userId)
@@ -79,7 +84,7 @@ describe.skip("Profile Endpoints", () => {
     })
 
     it("should fail without authentication", async () => {
-      const response = await request(app).get(`/api/profiles/${userId}`).expect(401)
+      const response = await request(app).get("/api/profile").expect(401)
 
       expect(response.body.success).toBe(false)
     })

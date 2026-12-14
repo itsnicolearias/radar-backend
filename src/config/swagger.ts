@@ -39,6 +39,7 @@ const options: swaggerJsdoc.Options = {
               type: "boolean",
               example: false,
             },
+            code: { type:"string",example:"PLAN_FULL" },
             message: {
               type: "string",
               example: "Error message",
@@ -73,12 +74,8 @@ const options: swaggerJsdoc.Options = {
             invisibleMode: {
               type: "boolean",
             },
-            lastLatitude: {
-              type: "integer",
-            },
-            lastLongitude: {
-              type: "integer",
-            },
+            onboardingCompletedAt: {type:"string",format:"date-time",nullable:true},
+            displayName:{type:"string",nullable:true},
             createdAt: {
               type: "string",
               format: "date-time",

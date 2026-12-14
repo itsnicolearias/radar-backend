@@ -32,7 +32,14 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm run lint
+      - run: node scripts/simulate-import.cjs
       - run: npm run migrations:run
         env:
           NODE_ENV: development
           DATABASE_URL: postgres://radar:radar@127.0.0.1:5432/radar_ci
+      - run: npm test -- --silent
+        env:
+          NODE_ENV: test
+          CLIENT_URL: https://app.example.test
+          DATABASE_TEST_URL: postgres://radar:radar@127.0.0.1:5432/radar_ci
+          GEOREF_ENABLED: 'true'

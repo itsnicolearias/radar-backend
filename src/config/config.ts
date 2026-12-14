@@ -17,6 +17,9 @@ export const config = {
   port: Number.parseInt(process.env.PORT!),
   url: process.env.URL || `http://localhost:${process.env.PORT}`,
 
+  presenceTtlSeconds: positiveEnvInteger(process.env.RADAR_PRESENCE_TTL_SECONDS,300,3600),
+  presenceRenewSeconds: positiveEnvInteger(process.env.RADAR_PRESENCE_RENEW_SECONDS,60,1800),
+
   // Database
   dbUrl: process.env.DATABASE_URL || "",
   dbTestUrl: process.env.DATABASE_TEST_URL || "",
@@ -65,10 +68,10 @@ export const config = {
   eventImportAutoPublishSources: process.env.EVENT_IMPORT_AUTO_PUBLISH_SOURCES?.trim() ?? "",
   eventImportCategoryMap: process.env.EVENT_IMPORT_CATEGORY_MAP?.trim() ?? "",
   eventImportSourcesEnabled: process.env.EVENT_IMPORT_SOURCES_ENABLED === "true",
-  eventImportScheduleEnabled: process.env.EVENT_IMPORT_SCHEDULE_ENABLED === "true",
+  eventImportScheduleEnabled: process.env.EVENT_IMPORT_CRON_ENABLED !== "true" && process.env.EVENT_IMPORT_SCHEDULE_ENABLED === "true",
   eventImportIntervalMinutes: positiveEnvInteger(process.env.EVENT_IMPORT_INTERVAL_MINUTES, 1440, 10080),
-  eventImportAgendaUrl: process.env.EVENT_IMPORT_AGENDA_URL?.trim(),
-  eventImportCapitalCulturalUrl: process.env.EVENT_IMPORT_CAPITAL_CULTURAL_URL?.trim(),
+  eventImportAgendaUrl: process.env.EVENT_IMPORT_AGENDA_URL?.trim() || undefined,
+  eventImportCapitalCulturalUrl: process.env.EVENT_IMPORT_CAPITAL_CULTURAL_URL?.trim() || undefined,
   eventImportAgendaPages: positiveEnvInteger(process.env.EVENT_IMPORT_AGENDA_PAGES, 3, 10),
 
   // Redis

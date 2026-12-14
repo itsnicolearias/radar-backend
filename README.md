@@ -1,5 +1,7 @@
 # Radar Backend API
 
+[Contrato de Radar Fase 1, fixtures y operación](DOCS/radar-fase-1.md)
+
 A social networking backend API built with Node.js, TypeScript, Express, Sequelize, PostgreSQL, and Socket.io.
 
 ## Features

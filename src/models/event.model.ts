@@ -9,6 +9,8 @@ import type { EventAttributes, EventCreationAttributes } from "../interfaces/eve
 type ModelsMap = Record<string, import("sequelize").ModelStatic<import("sequelize").Model<Record<string, unknown>, Record<string, unknown>>>>;
 
 class Event extends Model<EventAttributes, EventCreationAttributes> implements EventAttributes {
+  declare eventType: EventAttributes["eventType"]
+  declare zone: string | null
   declare eventId: string
   declare userId: string
   declare title: string
@@ -69,6 +71,8 @@ class Event extends Model<EventAttributes, EventCreationAttributes> implements E
 
 Event.init(
   {
+    eventType: { type: DataTypes.STRING(5), allowNull: false, defaultValue: "event" },
+    zone: { type: DataTypes.STRING(100) },
     eventId: {
       type: DataTypes.UUID,
       defaultValue: DataTypes.UUIDV4,

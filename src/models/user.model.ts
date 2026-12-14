@@ -10,6 +10,8 @@ import type Message from "./message.model"
 type ModelsMap = Record<string, ModelStatic<Model<Record<string, unknown>, Record<string, unknown>>>>;
 
 class User extends Model<UserAttributes, UserCreationAttributes> implements UserAttributes {
+  declare onboardingCompletedAt: Date | null
+  declare sessionVersion: number
   public userId!: string
   public firstName!: string
   public lastName!: string
@@ -69,6 +71,8 @@ class User extends Model<UserAttributes, UserCreationAttributes> implements User
 
 User.init(
   {
+    onboardingCompletedAt: { type: DataTypes.DATE },
+    sessionVersion: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
     userId: {
       type: DataTypes.UUID,
       defaultValue: DataTypes.UUIDV4,

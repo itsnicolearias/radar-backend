@@ -9,11 +9,11 @@ export const validate = (schema: ZodSchema) => {
       if (req.method === 'GET') {
         schema.parse(req.query);
       } else {
-        schema.parse(req.body);
+        req.body = schema.parse(req.body);
       }
       next();
     } catch (error: any) {
-      const errors = error.errors?.map((err: any) => ({
+      const errors = error.issues?.map((err: any) => ({
         field: err.path.join("."),
         message: err.message,
       }))

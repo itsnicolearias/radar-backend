@@ -21,6 +21,8 @@ export interface EventLocationAttributes {
 
 export interface EventAttributes extends EventLocationAttributes {
   eventId: string;
+  eventType: "event" | "plan";
+  zone: string | null;
   userId: string;
   title: string;
   description: string | null;

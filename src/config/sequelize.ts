@@ -1,4 +1,3 @@
-/* eslint-disable no-console */
 import { Sequelize } from "sequelize"
 import { config } from "./config"
 import pg from "pg"
@@ -8,7 +7,7 @@ const url = config.env === "test" ? config.dbTestUrl : config.dbUrl
 const sequelize = new Sequelize(url || "", {
   dialect: "postgres",
   dialectModule: pg,
-  logging: config.env === "development" ? console.log : false,
+  logging: false,
   pool: {
     max: 5,
     min: 0,

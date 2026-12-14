@@ -4,6 +4,7 @@ import { beforeAll as setupBeforeAll, afterAll as setupAfterAll, afterEach as se
 import Connection from '../models/connection.model';
 import { _ConnectionStatus } from '../interfaces/connection.interface';
 
+jest.mock("../config/email",()=>({sendEmail:jest.fn().mockResolvedValue(undefined)}));
 describe('Message Soft Delete', () => {
   let user1: any;
   let user2: any;

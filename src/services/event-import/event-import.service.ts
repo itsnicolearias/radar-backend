@@ -91,7 +91,7 @@ export async function importEvents(
     const report = {
       source: adapter.id, found: 0, new: 0, duplicates: 0, updated: 0, rejected: 0,
       reviewed: 0, unchanged: 0, geocoded: 0, geocodingAmbiguous: 0, geocodingNotFound: 0, geocodingErrors: 0,
-      published: 0, drafts: 0, cancelled: 0, sourceErrors: 0, warnings: [] as string[],
+      published: 0, drafts: 0, cancelled: 0, sourceErrors: 0, lastSuccessAt:null as Date|null, warnings: [] as string[],
     }
     reports.push(report)
     let batch: Awaited<ReturnType<EventSourceAdapter["list"]>>

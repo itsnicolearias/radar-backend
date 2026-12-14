@@ -1,4 +1,5 @@
 import { DataTypes, Model, BelongsToGetAssociationMixin } from "sequelize"
+import { normalizeInterests } from "../utils/interests"
 import sequelize from "../config/sequelize"
 import type User from "./user.model"
 import { DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES } from "../interfaces/profile.interface"
@@ -99,6 +100,10 @@ Profile.init(
     },
     interests: {
       type: DataTypes.JSONB,
+      get(){
+        const values=this.getDataValue("interests")
+        return Array.isArray(values)?normalizeInterests(values):values
+      },
       allowNull: true,
       defaultValue: [],
     },

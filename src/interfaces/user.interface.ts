@@ -15,8 +15,7 @@ export interface IUserResponse {
   isVerified: boolean
   invisibleMode: boolean
   isVisible: boolean
-  lastLatitude: number | null
-  lastLongitude: number | null
+  onboardingCompletedAt: Date | null
   lastSeenAt: Date | null
   createdAt: Date
   updatedAt: Date
@@ -47,6 +46,8 @@ export interface IToggleVisibilityResponse {
 }
 
 export interface UserAttributes {
+  onboardingCompletedAt?: Date | null;
+  sessionVersion?: number;
   userId: string;
   firstName: string;
   lastName: string;

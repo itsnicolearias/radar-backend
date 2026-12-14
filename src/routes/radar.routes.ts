@@ -9,7 +9,7 @@ const router = Router()
  * /api/radar/nearby:
  *   get:
  *     summary: Get nearby users, events, and signals
- *     description: All results use the requested coordinates. Events are visible from exactly 24 hours before the start until the end. Public events and the organizer's own private events are ordered by distance and event ID.
+ *     description: People and signals require current session presence. Events use the requested coordinates. Sort all markers by rank and overlay signals on their senders. Events are visible from exactly 24 hours before the start until the end. Public events and the organizer's own private events are ordered by distance and event ID.
  *     tags: [Radar]
  *     security:
  *       - bearerAuth: []
@@ -48,10 +48,11 @@ const router = Router()
  *                 data:
  *                   type: object
  *                   properties:
+ *                     total: { type: integer }
  *                     users:
  *                       type: array
  *                       items:
- *                         $ref: '#/components/schemas/User'
+ *                         $ref: '#/components/schemas/RadarUser'
  *                     events:
  *                       type: array
  *                       items:

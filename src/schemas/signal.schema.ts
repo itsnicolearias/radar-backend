@@ -21,7 +21,7 @@ import { geoQuerySchema } from './geo.schema';
  */
 export const sendSignalSchema = z.object({
 
-    note: z.string().optional(),
+    note: z.string().max(255).optional(),
 
 });
 

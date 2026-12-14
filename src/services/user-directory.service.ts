@@ -83,8 +83,5 @@ export async function searchUsers(userId: string, { q, page }: UserSearchInput) 
 
 export function serializeParticipant(user?: User) {
   if (!user) return undefined;
-  return {
-    ...user.get({ plain: true }),
-    Profile: visibleAge(user.Profile?.get({ plain: true })) ?? null,
-  };
+  return publicUserContext(user);
 }
