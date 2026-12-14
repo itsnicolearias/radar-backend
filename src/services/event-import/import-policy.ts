@@ -5,26 +5,25 @@ import { publicationIssues } from "../imported-event.service"
 import { sourceImageUrl } from "./source-http"
 import type { Draft } from "./event-import.service"
 
-function sourceOrigins(value: string, name: string) {
-  const pairs = new Set(value.split(",").map((item) => item.trim()).filter(Boolean))
-  for (const item of pairs) {
+export function importPolicy() {
+  const authorizedSources = new Set(config.eventImportAutoPublishSources.split(",").map((item) => item.trim()).filter(Boolean))
+  for (const item of authorizedSources) {
     const [source, origin] = item.split("=")
     if (!/^[a-z0-9-]+$/.test(source) || !origin || !URL.canParse(origin) ||
       new URL(origin).protocol !== "https:" || new URL(origin).origin !== origin || item !== `${source}=${origin}`) {
-      throw new Error(`${name} requires comma-separated source=https://origin pairs`)
+      throw new Error("EVENT_IMPORT_AUTO_PUBLISH_SOURCES requires comma-separated source=https://origin pairs")
     }
   }
-  return pairs
-}
 
-export function importPolicy() {
-  const authorizedSources = sourceOrigins(config.eventImportAutoPublishSources, "EVENT_IMPORT_AUTO_PUBLISH_SOURCES")
-  const authorizedImages = sourceOrigins(config.eventImportAutoPublishImageSources, "EVENT_IMPORT_AUTO_PUBLISH_IMAGE_SOURCES")
+  function authorizedOrigin(draft: Draft) {
+    const { origin } = new URL(draft.event.originalUrl)
+    return authorizedSources.has(`${draft.source}=${origin}`) ? origin : undefined
+  }
 
   function authorizedImage(draft: Draft) {
     if (draft.unavailable || draft.event.status === "cancelled" || draft.event.status === "postponed") return undefined
     const image = sourceImageUrl(draft.event.imageUrl, draft.event.originalUrl)
-    if (image && authorizedImages.has(`${draft.source}=${new URL(image).origin}`)) return image
+    if (image && new URL(image).origin === authorizedOrigin(draft)) return image
     return undefined
   }
 
@@ -43,9 +42,9 @@ export function importPolicy() {
     },
     reasons(event: Event, draft: Draft) {
       const reasons = publicationIssues(event)
-      if (!authorizedSources.has(`${draft.source}=${new URL(draft.event.originalUrl).origin}`) ||
-          event.sourceType !== "official" || !event.sourceUrl || !URL.canParse(event.sourceUrl) ||
-          new URL(event.sourceUrl).origin !== new URL(draft.event.originalUrl).origin) reasons.push("source_not_authorized")
+      const origin = authorizedOrigin(draft)
+      if (!origin || event.sourceType !== "official" || !event.sourceUrl || !URL.canParse(event.sourceUrl) ||
+          new URL(event.sourceUrl).origin !== origin) reasons.push("source_not_authorized")
       if (draft.unavailable) reasons.push("source_unavailable")
       if (draft.event.status === "cancelled" || draft.event.status === "postponed") reasons.push(`source_${draft.event.status}`)
       if (event.imageUrl && event.imageUrl !== authorizedImage(draft)) reasons.push("image_requires_manual_authorization")

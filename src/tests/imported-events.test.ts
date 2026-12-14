@@ -486,15 +486,15 @@ describe("Official and external event moderation", () => {
     const sourceName = "agenda-portadas";
     const origin = "https://municipal.example.org";
     const media = "https://media.example.org";
-    const imageUrl = `${media}/feria.webp`;
+    const imageUrl = `${origin}/feria.webp`;
+    const externalImage = `${media}/feria.webp`;
     const data = importData();
     let observed: SourceEvent = {
       externalId: data.externalId, originalUrl: `${origin}/feria`, title: "Muestra con portada",
-      address: "San Martín 1234", start: data.startDate, end: data.endDate, imageUrl, timing: "continuous",
+      address: "San Martín 1234", start: data.startDate, end: data.endDate, imageUrl: externalImage, timing: "continuous",
     };
     const source = { id: sourceName, list: async () => ({ events: [observed], warnings: [] }) };
-    jest.replaceProperty(config, "eventImportAutoPublishSources", `${sourceName}=${origin}`);
-    const images = jest.replaceProperty(config, "eventImportAutoPublishImageSources", `${sourceName}=${origin}`);
+    jest.replaceProperty(config, "eventImportAutoPublishSources", `${sourceName}=${origin},${sourceName}=${media}`);
     const place = {
       placeId: "geoapify:cover-123", geocodingProvider: "geoapify",
       location: "San Martín 1234, Santa Fe", latitude: -31.63, longitude: -60.70,
@@ -505,13 +505,13 @@ describe("Official and external event moderation", () => {
     try {
       expect(await runStoredImport([source])).toMatchObject({ totals: { new: 1, published: 1 } });
       const saved = await Event.unscoped().findOne({ where: { sourceName, externalId: data.externalId } });
-      expect(saved).toMatchObject({ imageUrl: null, importSnapshot: { event: { imageUrl } } });
+      expect(saved).toMatchObject({ imageUrl: null, importSnapshot: { event: { imageUrl: externalImage } } });
       const endpoint = `${events}/${saved!.eventId}`;
       const detail = () => request(app).get(endpoint).set("Authorization", regular).expect(200);
       expect((await detail()).body).toMatchObject({ imageUrl: null, imageAuthorized: false });
       expect((await detail()).body).not.toHaveProperty("importSnapshot");
 
-      images.replaceValue(`${sourceName}=${media}`);
+      observed = { ...observed, imageUrl };
       expect(await runStoredImport([source])).toMatchObject({ totals: { new: 0, updated: 1 } });
       expect((await detail()).body).toMatchObject({ imageUrl, imageAuthorized: true });
       const nearby = await request(app).get("/api/radar/nearby?latitude=-31.63&longitude=-60.70&radius=1000")
@@ -525,7 +525,7 @@ describe("Official and external event moderation", () => {
         .send({ imageUrl: replacement }).expect(200);
       await request(app).post(`${admin}/${saved!.eventId}/approve`).set("Authorization", moderator)
         .send({ sourceVerified: true, imageReuseAuthorized: true }).expect(200);
-      observed = { ...observed, imageUrl: `${media}/new.webp` };
+      observed = { ...observed, imageUrl: `${origin}/new.webp` };
       await runStoredImport([source]);
       expect((await detail()).body).toMatchObject({ imageUrl: replacement, imageAuthorized: true });
 
