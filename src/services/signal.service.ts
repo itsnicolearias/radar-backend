@@ -12,8 +12,15 @@ import { radarPresence } from './radar-presence.service';
 
 const SIGNAL_LIFETIME = 24 * 60 * 60 * 1000;
 
+function forViewer(signal: ISignalResponse, viewerId: string) {
+  if (signal.senderId === viewerId) return signal;
+  const visible = { ...signal };
+  delete visible.viewCount;
+  return visible;
+}
+
 class SignalService {
-  async getNearbySignals({ latitude, longitude, radius }: GeoQueryInput): Promise<ISignalResponse[]> {
+  async getNearbySignals(viewerId: string, { latitude, longitude, radius }: GeoQueryInput): Promise<ISignalResponse[]> {
     try {
       const twentyFourHoursAgo = new Date(Date.now() - SIGNAL_LIFETIME).toISOString();
 
@@ -64,7 +71,7 @@ class SignalService {
         nest: true,
       });
 
-      return signals;
+      return signals.map(signal => forViewer(signal, viewerId));
     } catch (error) {
       throw badRequest(error);
     }
@@ -92,7 +99,7 @@ class SignalService {
     }
   }
 
-  async getSignalById(signalId: string) {
+  async getSignalById(signalId: string, viewerId: string) {
     const signal = await Signal.findByPk(signalId, {
       include: [
         {
@@ -109,7 +116,7 @@ class SignalService {
       throw boom.notFound('Signal not found');
     }
 
-    return signal;
+    return forViewer(signal.toJSON<ISignalResponse>(), viewerId);
   }
 
   async registerSignalView(signalId: string, viewerId: string, { openingId, position }: OpenSignalInput) {
@@ -117,7 +124,7 @@ class SignalService {
       const signal = await Signal.findByPk(signalId, { transaction, lock: transaction.LOCK.UPDATE });
       if (!signal) throw boom.notFound('Signal not found');
 
-      if (signal.senderId === viewerId) return { viewCount: signal.viewCount };
+      if (signal.senderId === viewerId) return;
       if (Date.now() - signal.createdAt.getTime() >= SIGNAL_LIFETIME) throw boom.notFound('Signal not found');
 
       const viewer = await User.scope('personal').findByPk(viewerId, { transaction });
@@ -158,11 +165,10 @@ class SignalService {
         replacements: { signalId, viewerId, openingId },
       });
 
-      if (!opening) return { viewCount: signal.viewCount };
+      if (!opening) return;
 
       const viewCount = signal.viewCount + 1;
       await signal.update({ viewCount }, { transaction });
-      return { viewCount };
     });
   }
 

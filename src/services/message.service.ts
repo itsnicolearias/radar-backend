@@ -41,6 +41,7 @@ export const sendMessage = async (senderId: string, data: SendMessageInput): Pro
     }
 
     signal = await Signal.findByPk(data.signalId, {
+      attributes: { exclude: ["viewCount"] },
       include: [{ model: User, as: "Sender", attributes: [], where: { accountType: "personal" } }],
     });
     if (!signal) {
@@ -287,7 +288,7 @@ export const getMessagesBetweenUsers = async (userId1: string, userId2: string) 
             },
           ],
         },
-        "Signal",
+        { association: "Signal", attributes: { exclude: ["viewCount"] } },
       ],
       order: [["createdAt", "ASC"]],
     });
