@@ -8,6 +8,8 @@ export interface IUserResponse {
   firstName: string
   lastName: string
   email: string
+  username: string | null
+  radarInvitePending: boolean
   displayName: string | null
   birthDate: Date | null
   isVerified: boolean
@@ -49,6 +51,8 @@ export interface UserAttributes {
   firstName: string;
   lastName: string;
   email: string;
+  username?: string | null;
+  radarInvitePending?: boolean;
   accountType: AccountType;
   passwordHash: string | null;
   displayName?: string | null;
@@ -67,4 +71,11 @@ export interface UserAttributes {
 
 export interface UserCreationAttributes extends Omit<UserAttributes, 'userId' | 'accountType'>, Record<string, unknown> {
   accountType?: AccountType;
+}
+
+export interface IUserPublicContext {
+  userId: string;
+  username: string | null;
+  displayName: string | null;
+  Profile: Pick<IProfileResponse, "photoUrl" | "bio" | "age" | "interests" | "province" | "showAge" | "showLocation"> | null;
 }

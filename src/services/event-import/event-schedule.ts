@@ -55,8 +55,8 @@ export function normalizeSchedule(event: SourceEvent) {
   let endsAt = instant(event.end)
   let scheduleType: ScheduleType = "unknown"
   let sessions: EventSession[] = []
-  const dailyHours = event.dailyHours ?? (spansDays && event.timing !== "continuous"
-    ? reportedDailyHours(event.schedule) ?? reportedDailyHours(event.description) : undefined)
+  const dailyHours = !event.scheduleNeedsReview && (event.dailyHours ?? (spansDays && event.timing !== "continuous"
+    ? inspectScheduleDescription(event.description, event.schedule).dailyHours : undefined))
   if (event.sessions?.length) {
     sessions = event.sessions.flatMap(({ start, end }) => session(start, end) ?? [])
     if (sessions.length === event.sessions.length) scheduleType = "specific"
@@ -67,8 +67,8 @@ export function normalizeSchedule(event: SourceEvent) {
   } else if (dailyHours && startDay && endDay) {
     sessions = dailySessions(startDay, endDay, dailyHours)
     if (sessions.length) scheduleType = "daily"
-  } else if (event.timing === "continuous" ||
-      (!spansDays && event.timing !== "separate_sessions" && event.timing !== "unconfirmed_multiday" && event.timing !== "daily")) {
+  } else if (!event.scheduleNeedsReview && (event.timing === "continuous" ||
+      (!spansDays && event.timing !== "separate_sessions" && event.timing !== "unconfirmed_multiday" && event.timing !== "daily"))) {
     if (startsAt && endsAt && endsAt > startsAt) scheduleType = "continuous"
   }
   if (sessions.length) {
@@ -92,14 +92,16 @@ const weekdayNames = ["lunes", "martes", "miercoles", "jueves", "viernes", "saba
 
 // Only expand published cadence phrases with one time range. Exceptions and split hours remain for review.
 export function reportedDailyHours(text?: string): SourceEvent["dailyHours"] {
-  const value = text?.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
+  const value = text?.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim()
+    .replace(/^(?:(?:dias y )?horarios?(?: de visita)?|atencion al publico)\s*:\s*/, "")
+    .replace(/^la (?:muestra|exposicion) se visita\s+/, "")
   if (!value) return undefined
   const names = weekdayNames.join("|")
   const weekdays = value.match(new RegExp(`^\\s*(?:de )?(${names}) a (${names})\\b`))
   const everyDay = /^\s*(?:todos los dias|cada dia|diariamente)\b/.test(value)
   if (!everyDay && !weekdays) return undefined
   const rest = value.slice((weekdays?.[0] ?? value.match(/^\s*(?:todos los dias|cada dia|diariamente)/)?.[0] ?? "").length)
-  const hours = rest.match(/^\s*[,;·:]?\s*(?:de\s+)?(\d{1,2})(?::(\d{2}))?\s*(?:a|[–-])\s*(\d{1,2})(?::(\d{2}))?\s*(?:h(?:s|oras?)?\.?\s*)?$/)
+  const hours = rest.match(/^\s*[,;·:]?\s*(?:de\s+|entre las\s+)?(\d{1,2})(?::(\d{2}))?\s*(?:a|[–-]|y las)\s*(\d{1,2})(?::(\d{2}))?\s*(?:h(?:s|oras?)?)?\.?\s*$/)
   if (!hours) return undefined
   const [, start, startMinute = "00", end, endMinute = "00"] = hours
   const first = weekdays ? weekdayNames.indexOf(weekdays[1]) + 1 : 1
@@ -109,4 +111,50 @@ export function reportedDailyHours(text?: string): SourceEvent["dailyHours"] {
     start: `${start.padStart(2, "0")}:${startMinute}`, end: `${end.padStart(2, "0")}:${endMinute}`,
     weekdays: Array.from({ length: last - first + 1 }, (_, index) => first + index),
   }
+}
+
+export function inspectScheduleDescription(description?: string, schedule?: string) {
+  const normalize = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
+  const parts = (description ?? "").split(/\r?\n|(?<=\.)\s+(?=\p{Lu})/u)
+  const entries = [reportedDailyHours(schedule)]
+  let needsReview = false
+
+  for (const part of parts) {
+    const hours = reportedDailyHours(part)
+    if (hours) {
+      entries.push(hours)
+      continue
+    }
+    const text = normalize(part)
+    if (/\b(?:excepto|salvo|no abre|no abrira|cerrad[oa]s?)\b/.test(text) ||
+        /\b(?:\d{1,2}:\d{2}|\d{1,2}\s*(?:hs?|horas?)\b|de\s+\d{1,2}\s+a\s+\d{1,2}\b|(?:abre|cierra)\s+a\s+las\s+\d{1,2}\b)/.test(text)) {
+      needsReview = true
+    }
+  }
+  const first = entries.find((entry) => entry !== undefined)
+  if (entries.some((entry) => entry && JSON.stringify(entry) !== JSON.stringify(first))) needsReview = true
+  return { dailyHours: needsReview ? undefined : first, needsReview }
+}
+
+// Dates printed as program labels use the one shared time range only when they cover the published boundaries.
+export function reportedDatedSessions(
+  labels: string[], first: string | undefined, last: string | undefined, times: string[],
+): SourceEvent["sessions"] {
+  const startDay = calendarDay(first)
+  const endDay = calendarDay(last)
+  const [start, end] = times
+  if (!startDay || !endDay || startDay >= endDay || times.length !== 2 || start >= end || labels.length < 2) return undefined
+  const years = new Set([Number(startDay.slice(0, 4)), Number(endDay.slice(0, 4))])
+  const days = labels.flatMap((label) => {
+    const match = label.match(/^\s*[·•-]?\s*(\d{1,2})\/(\d{1,2})\s*:\s*$/)
+    if (!match) return []
+    const [, day, month] = match
+    const candidates = [...years].flatMap((year) => {
+      const date = calendarDay(`${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`)
+      return date && date >= startDay && date <= endDay ? [date] : []
+    })
+    return candidates.length === 1 ? candidates : []
+  }).sort()
+  if (days.length !== labels.length || days[0] !== startDay || days.at(-1) !== endDay) return undefined
+  return [...new Set(days)].map((day) => ({ start: `${day}T${start}`, end: `${day}T${end}` }))
 }

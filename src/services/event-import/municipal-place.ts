@@ -9,7 +9,7 @@ export type MunicipalGeocoding =
   | { status: "error"; failure: GeocodingFailure }
 
 function street(value?: string) {
-  return normalizeEventText(value?.split(",", 1)[0]).replace(/^bv(?:ar)? /, "boulevard ").replace(/^av /, "avenida ")
+  return normalizeEventText(value?.split(",", 1)[0]).replace(/^(?:bv(?:ar)?|bulevar) /, "boulevard ").replace(/^av /, "avenida ")
 }
 
 export function pickMunicipalPlace(event: SourceEvent, results: GeocodedPlace[]): MunicipalGeocoding {

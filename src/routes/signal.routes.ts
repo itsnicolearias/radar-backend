@@ -69,5 +69,6 @@ router.post(
  *         description: Signal not found
  */
 router.get('/:id', authenticate, SignalController.getSignalById);
+router.post('/:id/views', authenticate, SignalController.registerView);
 
 export default router;

@@ -6,6 +6,7 @@ class Signal extends Model {
   public signal_id!: string;
   public senderId!: string;
   public note?: string;
+  declare viewCount: number;
   public readonly createdAt!: Date;
   public Sender!: User;
 
@@ -39,6 +40,12 @@ class Signal extends Model {
       note: {
         type: DataTypes.STRING,
         allowNull: true,
+      },
+      viewCount: {
+        type: DataTypes.INTEGER,
+        allowNull: false,
+        defaultValue: 0,
+        field: "view_count",
       },
       createdAt: {
         type: DataTypes.DATE,

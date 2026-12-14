@@ -14,13 +14,15 @@ import { getUserById } from './user.service';
 import { createNotification } from './notification.service';
 import { NotificationType } from '../interfaces/notification.interface';
 
+import { publicUserContext, serializeParticipant } from "./user-directory.service";
+
 export const sendMessage = async (senderId: string, data: SendMessageInput): Promise<IMessageResponse> => {
-  const sender = await User.scope("personal").findByPk(senderId);
+  const sender = await User.scope("personal").findByPk(senderId, { include: "Profile" });
   if (!sender) {
     throw badRequest("Sender not found");
   }
 
-  const receiver = await User.scope("personal").findByPk(data.receiverId);
+  const receiver = await User.scope("personal").findByPk(data.receiverId, { include: "Profile" });
   if (!receiver) {
     throw badRequest("Receiver not found");
   }
@@ -30,15 +32,16 @@ export const sendMessage = async (senderId: string, data: SendMessageInput): Pro
 
   let signal: Signal | null = null;
   if (data.signalId) {
-    if (!sender.isVisible) {
+    /*if (!sender.isVisible) {
       throw badRequest("You cannot reply to signals while invisible");
-    }
+    } */
 
     if (sender.lastLatitude == null || sender.lastLongitude == null) {
       throw badRequest("Your location is not available");
     }
 
     signal = await Signal.findByPk(data.signalId, {
+      attributes: { exclude: ["viewCount"] },
       include: [{ model: User, as: "Sender", attributes: [], where: { accountType: "personal" } }],
     });
     if (!signal) {
@@ -70,7 +73,11 @@ export const sendMessage = async (senderId: string, data: SendMessageInput): Pro
       isRead: false,
     }, { transaction });
 
-    const messageResponse: IMessageResponse = message.toJSON();
+    const messageResponse: IMessageResponse = {
+      ...message.toJSON(),
+      Sender: publicUserContext(sender),
+      Receiver: publicUserContext(receiver),
+    };
     if (signal) {
       messageResponse.Signal = signal.toJSON();
     }
@@ -133,7 +140,7 @@ export const getRecentConversations = async (
 
       const otherUser = await User.scope("personal").findByPk(otherUserId, {
         attributes: {
-          exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName"],
+          exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
           include: [
             [
               sequelize.fn(
@@ -153,11 +160,10 @@ export const getRecentConversations = async (
           ],
           
         }, 
-        raw: true,
         include: [
           {
             model: Profile,
-            attributes: [ "photoUrl", "age"],
+            attributes: ["photoUrl", "age", "showAge"],
             as: "Profile"
 
           },
@@ -181,7 +187,7 @@ export const getRecentConversations = async (
 
       conversations.push({
         conversationId: `${userId}-${otherUserId}`,
-        user: otherUser,
+        user: serializeParticipant(otherUser),
         lastMessage: {
           content: msg.content,
           createdAt: msg.createdAt,
@@ -225,7 +231,7 @@ export const getMessagesBetweenUsers = async (userId1: string, userId2: string) 
           as: "Sender",
           where: { accountType: "personal" },
           attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName"],
+            exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
             include: [
               [
                 sequelize.fn(
@@ -256,7 +262,7 @@ export const getMessagesBetweenUsers = async (userId1: string, userId2: string) 
           as: "Receiver",
           where: { accountType: "personal" },
           attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName"],
+            exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
             include: [
               [
                 sequelize.fn(
@@ -282,12 +288,16 @@ export const getMessagesBetweenUsers = async (userId1: string, userId2: string) 
             },
           ],
         },
-        "Signal",
+        { association: "Signal", attributes: { exclude: ["viewCount"] } },
       ],
       order: [["createdAt", "ASC"]],
     });
 
-    return messages;
+    return messages.map((message) => ({
+      ...message.get({ plain: true }),
+      Sender: serializeParticipant(message.Sender),
+      Receiver: serializeParticipant(message.Receiver),
+    }));
   } catch (error) {
     throw badRequest(error);
   }

@@ -14,6 +14,8 @@ class User extends Model<UserAttributes, UserCreationAttributes> implements User
   public firstName!: string
   public lastName!: string
   public email!: string
+  declare username: string | null
+  declare radarInvitePending: boolean
   declare accountType: UserAttributes["accountType"]
   public passwordHash!: string | null
   public birthDate!: Date | null
@@ -90,6 +92,16 @@ User.init(
       validate: {
         isEmail: true,
       },
+    },
+    username: {
+      type: DataTypes.STRING(32),
+      allowNull: true,
+    },
+    radarInvitePending: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+      field: "radar_invite_pending",
     },
     accountType: {
       type: DataTypes.STRING(16),

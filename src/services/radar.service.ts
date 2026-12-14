@@ -1,5 +1,4 @@
 import { Op } from "sequelize";
-import { config } from "../config/config";
 import { Profile, User, sequelize } from "../models";
 import type { IRadarUserResponse } from "../interfaces/radar.interface";
 import { geoQuerySchema, type GeoQueryInput } from "../schemas/geo.schema";
@@ -8,6 +7,8 @@ import { validationError } from "../utils/errors";
 import EventService from "./event.service";
 import SignalService from "./signal.service";
 import { assertSearchRadius } from "./subscription-radius.service";
+import { radarVerificationFilter } from "./radar-presence.service";
+import { visibleAge } from "./user-directory.service";
 
 export const getNearbyUsers = async (
   userId: string,
@@ -22,7 +23,7 @@ export const getNearbyUsers = async (
     where: {
       userId: { [Op.ne]: userId },
       accountType: "personal",
-      ...(!config.radarAllowUnverifiedUsers && { isVerified: true }),
+      ...radarVerificationFilter(),
       isVisible: true,
       invisibleMode: false,
       lastLatitude: { [Op.between]: [-90, 90] },
@@ -35,7 +36,7 @@ export const getNearbyUsers = async (
       attributes: ["photoUrl", "bio", "age", "interests", "province", "showAge", "showLocation"],
     }],
     attributes: {
-      exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName"],
+      exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
       include: [[sequelize.fn("ST_Distance", origin, position), "distance"]],
     },
     order: [[sequelize.col("distance"), "ASC"], ["userId", "ASC"]],
@@ -44,6 +45,7 @@ export const getNearbyUsers = async (
 
   return nearbyUsers.map((user) => ({
     ...user.get({ plain: true }),
+    Profile: visibleAge(user.Profile?.get({ plain: true })) ?? null,
     lastLatitude: decimalToNumber(user.lastLatitude),
     lastLongitude: decimalToNumber(user.lastLongitude),
   })) as unknown as IRadarUserResponse[];
@@ -62,7 +64,7 @@ export const getNearbyAll = async (userId: string, query: unknown) => {
   const [users, events, signals] = await Promise.all([
     getNearbyUsers(userId, geo),
     EventService.getNearbyEvents(geo, userId),
-    SignalService.getNearbySignals(geo),
+    SignalService.getNearbySignals(userId, geo),
   ]);
 
   return { users, events, signals };
