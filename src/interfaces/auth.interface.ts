@@ -9,6 +9,8 @@ export interface IAuthResponse {
     displayName: string | null
     birthDate: Date | null
     language?: string
+    username?: string | null
+    radarInvitePending?: boolean
   }
 }
 

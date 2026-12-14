@@ -1,4 +1,5 @@
 import type { ISignalResponse } from './signal.interface';
+import type { IUserPublicContext } from './user.interface';
 
 export interface IMessageResponse {
   messageId: string;
@@ -9,6 +10,8 @@ export interface IMessageResponse {
   createdAt: Date;
   updatedAt: Date;
   Signal?: ISignalResponse;
+  Sender?: IUserPublicContext;
+  Receiver?: IUserPublicContext;
 }
 
 export interface ILastMessage {

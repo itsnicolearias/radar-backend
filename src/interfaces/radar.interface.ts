@@ -14,6 +14,7 @@ export interface IRadarUserResponse {
   lastName: string
   email: string
   displayName: string | null
+  username: string | null
   birthDate: Date | null
   isVerified: boolean
   lastLatitude: number | null

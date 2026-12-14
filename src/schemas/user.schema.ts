@@ -25,3 +25,13 @@ export type UpdateLocationInput = z.infer<typeof updateLocationSchema>
 export type UpdateUserInput = z.infer<typeof updateUserSchema>
 export type ToggleVisibilityInput = z.infer<typeof toggleVisibilitySchema>
 export type UpdateProfilePhotoInput = z.infer<typeof updateProfilePhotoSchema>
+
+export const userSearchSchema = z.object({
+  q: z.string().trim().transform((value) => value.toLowerCase().replace(/^@/, ""))
+    .pipe(z.string().min(2).max(32).regex(/^[a-z0-9-]+$/)),
+  page: z.coerce.number().int().min(1).max(1000).optional().default(1),
+})
+
+export const userContextParamsSchema = z.object({ userId: z.string().uuid() })
+
+export type UserSearchInput = z.infer<typeof userSearchSchema>

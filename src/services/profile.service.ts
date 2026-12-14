@@ -5,6 +5,8 @@ import Profile from "../models/profile.model"
 import User from "../models/user.model"
 import type { IProfileResponse } from "../interfaces/profile.interface"
 import { sequelize } from "../models"
+import { getUserForUpdate, updateRadarUser } from "./user.service"
+import { radarPresence } from "./radar-presence.service"
 
 export const getProfileByUserId = async (userId: string): Promise<IProfileResponse> => {
   try {
@@ -15,7 +17,7 @@ export const getProfileByUserId = async (userId: string): Promise<IProfileRespon
           model: User,
           as: "User",
           where: { accountType: "personal" },
-          attributes: ["userId", "firstName", "lastName", "email", "displayName", "lastLatitude", "lastLongitude", "lastSeenAt", "isVerified", "invisibleMode", "isVisible", "birthDate", "createdAt", "updatedAt"],
+          attributes: ["userId", "firstName", "lastName", "email", "displayName", "username", "radarInvitePending", "lastLatitude", "lastLongitude", "lastSeenAt", "isVerified", "invisibleMode", "isVisible", "birthDate", "createdAt", "updatedAt"],
         },
       ],
     })
@@ -24,7 +26,11 @@ export const getProfileByUserId = async (userId: string): Promise<IProfileRespon
       throw notFound("Profile not found")
     }
 
-    return profile;
+    const user = profile.User;
+    return {
+      ...profile.get({ plain: true }),
+      User: user ? { ...user.get({ plain: true }), isVisible: radarPresence(user).visible } : undefined,
+    };
   } catch (error) {
     throw badRequest(error);
   }
@@ -38,9 +44,8 @@ export const updateProfile = async (userId: string, data: UpdateProfileInput) =>
     let userInfo;
     let profileInfo;
     const profile = await Profile.findOne({ where: { userId } })
-    const user = await User.scope("personal").findByPk(userId)
 
-    if (!profile || !user) {
+    if (!profile) {
       throw notFound("Profile not found")
     }
 
@@ -51,8 +56,12 @@ export const updateProfile = async (userId: string, data: UpdateProfileInput) =>
           profileInfo = await profile.reload({ transaction })
         }
         if (parsed.User) {
-          await user.update(parsed.User, { transaction })
-          userInfo = await user.reload({ transaction })
+          const user = await getUserForUpdate(userId, transaction)
+          await updateRadarUser(user, parsed.User, transaction)
+          userInfo = await User.scope("personal").findByPk(userId, {
+            attributes: { exclude: ["passwordHash", "emailVerificationToken"] },
+            transaction,
+          })
         }
       })
     } catch (error) {

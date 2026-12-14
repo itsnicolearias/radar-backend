@@ -1,21 +1,35 @@
 import Signal from '../models/signal.model';
 import User from '../models/user.model';
-import { sequelize } from '../models';
+import { Profile, sequelize } from '../models';
 import { QueryTypes } from 'sequelize';
+import { config } from '../config/config';
 import boom, { badRequest } from '@hapi/boom';
 import type { ISignalResponse } from '../interfaces/signal.interface';
 import type { GeoQueryInput } from '../schemas/geo.schema';
+import type { OpenSignalInput } from '../schemas/signal.schema';
+import { getMaxSearchRadius } from './subscription-radius.service';
+import { radarPresence } from './radar-presence.service';
+
+const SIGNAL_LIFETIME = 24 * 60 * 60 * 1000;
+
+function forViewer(signal: ISignalResponse, viewerId: string) {
+  if (signal.senderId === viewerId) return signal;
+  const visible = { ...signal };
+  delete visible.viewCount;
+  return visible;
+}
 
 class SignalService {
-  async getNearbySignals({ latitude, longitude, radius }: GeoQueryInput): Promise<ISignalResponse[]> {
+  async getNearbySignals(viewerId: string, { latitude, longitude, radius }: GeoQueryInput): Promise<ISignalResponse[]> {
     try {
-      const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+      const twentyFourHoursAgo = new Date(Date.now() - SIGNAL_LIFETIME).toISOString();
 
       const sql = `
         SELECT
           s.signal_id AS "signalId",
           s.sender_id AS "senderId",
           s.note AS "note",
+          s.view_count AS "viewCount",
           s.created_at AS "createdAt",
           ST_Distance(
             ST_MakePoint(:lng, :lat)::geography,
@@ -33,7 +47,11 @@ class SignalService {
           WHERE created_at >= :since
           GROUP BY sender_id
         ) latest ON latest.sender_id = s.sender_id AND latest.max_created_at = s.created_at
-        WHERE u.account_type = 'personal' AND ST_DWithin(
+        WHERE u.account_type = 'personal'
+          AND (:allowUnverified OR u.is_verified IS TRUE)
+          AND u.is_visible IS TRUE AND u.invisible_mode IS FALSE
+          AND u.last_latitude BETWEEN -90 AND 90 AND u.last_longitude BETWEEN -180 AND 180
+          AND ST_DWithin(
           ST_MakePoint(:lng, :lat)::geography,
           ST_MakePoint(u.last_longitude, u.last_latitude)::geography,
           :radius
@@ -47,12 +65,13 @@ class SignalService {
           lat: latitude,
           radius,
           since: twentyFourHoursAgo,
+          allowUnverified: config.radarAllowUnverifiedUsers,
         },
         type: QueryTypes.SELECT,
         nest: true,
       });
 
-      return signals;
+      return signals.map(signal => forViewer(signal, viewerId));
     } catch (error) {
       throw badRequest(error);
     }
@@ -65,7 +84,7 @@ class SignalService {
         throw boom.notFound('User not found');
       }
 
-      if (!user.isVisible) {
+      if (!radarPresence(user).visible) {
         throw boom.forbidden('You must be visible to send signals');
       }
 
@@ -80,14 +99,15 @@ class SignalService {
     }
   }
 
-  async getSignalById(signalId: string) {
+  async getSignalById(signalId: string, viewerId: string) {
     const signal = await Signal.findByPk(signalId, {
       include: [
         {
           model: User,
           as: 'Sender',
           where: { accountType: 'personal' },
-          attributes: ['userId', 'displayName'],
+          attributes: ['userId', 'displayName', 'username'],
+          include: [{ model: Profile, as: 'Profile', attributes: ['photoUrl'] }],
         },
       ],
     });
@@ -96,8 +116,62 @@ class SignalService {
       throw boom.notFound('Signal not found');
     }
 
-    return signal;
+    return forViewer(signal.toJSON<ISignalResponse>(), viewerId);
   }
+
+  async registerSignalView(signalId: string, viewerId: string, { openingId, position }: OpenSignalInput) {
+    return sequelize.transaction(async (transaction) => {
+      const signal = await Signal.findByPk(signalId, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!signal) throw boom.notFound('Signal not found');
+
+      if (signal.senderId === viewerId) return;
+      if (Date.now() - signal.createdAt.getTime() >= SIGNAL_LIFETIME) throw boom.notFound('Signal not found');
+
+      const viewer = await User.scope('personal').findByPk(viewerId, { transaction });
+      if (!viewer || !radarPresence(viewer).visible) throw boom.forbidden('Radar is unavailable');
+      const maxRadius = await getMaxSearchRadius(viewerId, transaction);
+      const coordinates = position ?? radarPresence(viewer).coordinates;
+      const latitude = coordinates?.latitude;
+      const longitude = coordinates?.longitude;
+      const radius = position?.radius ?? maxRadius;
+      if (latitude == null || longitude == null || radius > maxRadius) {
+        throw boom.forbidden('Signal is outside your available radar');
+      }
+
+      const [sender] = await sequelize.query<{ user_id: string }>(`
+        SELECT user_id FROM users
+        WHERE user_id = :senderId AND account_type = 'personal'
+          AND (:allowUnverified OR is_verified IS TRUE)
+          AND is_visible IS TRUE AND invisible_mode IS FALSE
+          AND last_latitude BETWEEN -90 AND 90 AND last_longitude BETWEEN -180 AND 180
+          AND ST_DWithin(ST_MakePoint(last_longitude, last_latitude)::geography,
+                         ST_MakePoint(:longitude, :latitude)::geography, :radius)
+        FOR SHARE
+      `, {
+        type: QueryTypes.SELECT,
+        transaction,
+        replacements: { senderId: signal.senderId, allowUnverified: config.radarAllowUnverifiedUsers, latitude, longitude, radius },
+      });
+      if (!sender) throw boom.notFound('Signal not found');
+
+      const [opening] = await sequelize.query<{ opening_id: string }>(`
+        INSERT INTO signal_openings (signal_id, viewer_id, opening_id)
+        VALUES (:signalId, :viewerId, :openingId)
+        ON CONFLICT (signal_id, viewer_id, opening_id) DO NOTHING
+        RETURNING opening_id
+      `, {
+        type: QueryTypes.SELECT,
+        transaction,
+        replacements: { signalId, viewerId, openingId },
+      });
+
+      if (!opening) return;
+
+      const viewCount = signal.viewCount + 1;
+      await signal.update({ viewCount }, { transaction });
+    });
+  }
+
 }
 
 export default new SignalService();

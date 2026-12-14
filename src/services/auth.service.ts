@@ -7,11 +7,12 @@ import { config } from "../config/config"
 import type { RegisterUserInput, LoginUserInput } from "../schemas/auth.schema"
 import { badRequest } from "@hapi/boom"
 import User from "../models/user.model"
-import { Profile, Subscription, SubscriptionPlan } from "../models"
+import { Profile, Subscription, SubscriptionPlan, sequelize } from "../models"
 import { UserAttributes } from "../interfaces/user.interface"
 import type { IResendVerificationEmailResponse, IVerifyEmailResponse } from "../interfaces/auth.interface"
 import { sendVerificationEmail } from "./email.service"
 import { DEFAULT_LANGUAGE } from "../interfaces/profile.interface"
+import { publishRadarPresence, radarPresence } from "./radar-presence.service"
 
 export interface AuthResponse {
   token: string
@@ -35,33 +36,36 @@ export const registerUser = async (data: RegisterUserInput): Promise<AuthRespons
     const emailVerificationToken = crypto.randomBytes(32).toString("hex")
     const hashedToken = crypto.createHash("sha256").update(emailVerificationToken).digest("hex");
 
-    const user = await User.create({
-      firstName: data.firstName,
-      lastName: data.lastName,
-      email: data.email,
-      passwordHash,
-      emailVerificationToken: hashedToken,
-      isVerified: false,
-      invisibleMode: false,
-      isVisible: false,
-    })
+    const user = await sequelize.transaction(async (transaction) => {
+      const freePlan = await SubscriptionPlan.findOne({ where: { name: "Free" }, transaction });
+      if (!freePlan) throw badRequest("Free subscription plan not found. Please seed the database.");
 
-    await Profile.create({
-      userId: user.userId,
-      language: data.language || DEFAULT_LANGUAGE,
-    })
+      const createdUser = await User.create({
+        firstName: data.firstName,
+        lastName: data.lastName,
+        email: data.email,
+        passwordHash,
+        emailVerificationToken: hashedToken,
+        isVerified: false,
+        invisibleMode: false,
+        isVisible: false,
+        radarInvitePending: true,
+      }, { transaction });
 
-    const freePlan = await SubscriptionPlan.findOne({ where: { name: "Free" } });
-    if (!freePlan) {
-      throw badRequest("Free subscription plan not found. Please seed the database.");
-    }
+      await Profile.create({
+        userId: createdUser.userId,
+        language: data.language || DEFAULT_LANGUAGE,
+      }, { transaction });
 
-    await Subscription.create({
-      userId: user.userId,
-      planId: freePlan.subscriptionPlanId,
-      status: "active",
-      startDate: new Date(),
-      endDate: new Date("9999-12-31"),
+      await Subscription.create({
+        userId: createdUser.userId,
+        planId: freePlan.subscriptionPlanId,
+        status: "active",
+        startDate: new Date(),
+        endDate: new Date("9999-12-31"),
+      }, { transaction });
+
+      return createdUser;
     });
 
     const token = generateToken({
@@ -87,6 +91,8 @@ export const registerUser = async (data: RegisterUserInput): Promise<AuthRespons
         email: user.email,
         isVerified: user.isVerified,
         displayName: user.displayName,
+        username: user.username,
+        radarInvitePending: user.radarInvitePending,
         birthDate: user.birthDate,
       },
     }
@@ -164,6 +170,8 @@ export const loginUser = async (data: LoginUserInput): Promise<AuthResponse> => 
         email: user.email,
         isVerified: user.isVerified,
         displayName: user.displayName,
+        username: user.username,
+        radarInvitePending: user.radarInvitePending,
         birthDate: user.birthDate,
         lastLatitude: user.lastLatitude,
         lastLongitude: user.lastLongitude,
@@ -195,18 +203,20 @@ export const verifyEmail = async (token: string): Promise<IVerifyEmailResponse> 
           email: user.email,
           isVerified: user.isVerified,
           displayName: user.displayName,
+          username: user.username,
+          radarInvitePending: user.radarInvitePending,
           birthDate: user.birthDate,
         },
       }
     }
 
-    const shouldBeVisible = user.displayName !== null && user.displayName.trim() !== ""
-
+    const previous = radarPresence(user);
     await user.update({
       isVerified: true,
       emailVerificationToken: null,
-      isVisible: shouldBeVisible,
-    })
+      isVisible: Boolean(user.displayName?.trim()) && !user.invisibleMode,
+    });
+    publishRadarPresence(previous, radarPresence(user));
 
     return {
       message: "Email verified successfully",
@@ -217,6 +227,8 @@ export const verifyEmail = async (token: string): Promise<IVerifyEmailResponse> 
         email: user.email,
         isVerified: user.isVerified,
         displayName: user.displayName,
+        username: user.username,
+        radarInvitePending: user.radarInvitePending,
         birthDate: user.birthDate,
         language: user.Profile.language,
       },
