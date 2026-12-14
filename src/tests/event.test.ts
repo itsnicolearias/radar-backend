@@ -12,6 +12,8 @@ import accountTypeMigration from "../migrations/20261208121000-add-user-account-
 import moderationMigration from "../migrations/20261208120000-add-official-event-metadata";
 import schedulesMigration from "../migrations/20261209120000-add-event-schedules";
 import observationsMigration from "../migrations/20261208122000-add-municipal-event-observations";
+import radarDiscoveryMigration from "../migrations/20261210120000-add-radar-discovery-preferences";
+import signalViewsMigration from "../migrations/20261210121000-count-signal-views";
 import type { EventCreationAttributes } from "../interfaces/event.interface";
 import eventService from "../services/event.service";
 import { generateToken } from "../utils/jwt";
@@ -94,6 +96,8 @@ describe("Event API", () => {
     await schedulesMigration.up(sequelize.getQueryInterface());
     const { default: optionalCountryMigration } = await import("../migrations/20261209130000-allow-manual-event-without-country");
     await optionalCountryMigration.up(sequelize.getQueryInterface());
+    await radarDiscoveryMigration.up(sequelize.getQueryInterface());
+    await signalViewsMigration.up(sequelize.getQueryInterface());
     await Subscription.schema(schema).sync();
 
     await sequelize.query(`
