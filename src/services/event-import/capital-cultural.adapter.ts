@@ -1,6 +1,6 @@
 import { load } from "cheerio"
 import type { EventSourceAdapter, SourceEvent } from "../../interfaces/event-source-adapter.interface"
-import { agendaListing, agendaUrl, displayedDates, object, parseAgendaDetail, textValue } from "./agenda.adapter"
+import { agendaListing, agendaUrl, descriptionText, displayedDates, object, parseAgendaDetail, renderedDescription, textValue } from "./agenda.adapter"
 import { normalizeEventText } from "../../utils/normalize-event-text"
 import { reportedDailyHours } from "./event-schedule"
 import type { ReadSource } from "./source-http"
@@ -66,8 +66,9 @@ export function capitalCulturalAdapter(
     const readDetails = (scope: ReturnType<typeof $>, label: string) => textValue(
       scope.find("dt").filter((_i, el) => normalizeEventText($(el).text()) === label).first().next("dd").text(),
     )
-    const description = textValue(load(textValue(object(post.excerpt).rendered) ?? "", {}, false).text()) ??
-      field("content")?.slice(0, 350)
+    const description = renderedDescription(object(post.content).rendered) ??
+      descriptionText(modal.find(".ccp-modal__content").first()) ??
+      renderedDescription(object(post.excerpt).rendered)
     const dateLabel = textValue(modal.find(".ccp-meta__fecha").text())
     const [start, end] = displayedDates(dateLabel)
     const hours = readDetails(modal, "horarios")
