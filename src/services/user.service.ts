@@ -1,7 +1,7 @@
 import { notFound } from "../utils/errors"
 import type { Transaction } from "sequelize"
 import { sequelize } from "../models"
-import { publishRadarPresence, radarPresence } from "./radar-presence.service"
+import { canParticipateInRadar, publishRadarPresence, radarPresence } from "./radar-presence.service"
 import type { UpdateLocationInput, UpdateUserInput, ToggleVisibilityInput } from "../schemas/user.schema"
 import Profile from "../models/profile.model"
 import User from "../models/user.model"
@@ -52,7 +52,7 @@ export async function updateRadarUser(user: User, data: UpdateUserInput, transac
   const willHaveDisplayName = Boolean((data.displayName ?? user.displayName)?.trim());
   let isVisible = user.isVisible;
   if (data.invisibleMode !== undefined || firstDisplayName) {
-    isVisible = willHaveDisplayName && !invisibleMode;
+    isVisible = canParticipateInRadar(user) && willHaveDisplayName && !invisibleMode;
   }
 
   await user.update({ ...data, invisibleMode, isVisible }, {

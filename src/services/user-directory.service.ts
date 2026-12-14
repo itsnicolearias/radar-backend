@@ -3,7 +3,7 @@ import { Profile, User } from "../models";
 import { notFound } from "../utils/errors";
 import type { UserSearchInput } from "../schemas/user.schema";
 import type { IUserPublicContext } from "../interfaces/user.interface";
-import { radarPresence } from "./radar-presence.service";
+import { radarPresence, radarVerificationFilter } from "./radar-presence.service";
 
 const PAGE_SIZE = 20;
 const publicUserAttributes = ["userId", "username", "displayName"];
@@ -47,7 +47,7 @@ export function publicUserContext(user: User): IUserPublicContext {
 
 export async function getPublicUserContext(userId: string) {
   const user = await User.scope("personal").findOne({
-    where: { userId, isVerified: true },
+    where: { userId, ...radarVerificationFilter() },
     attributes: contextUserAttributes,
     include: [publicProfileInclude()],
   });

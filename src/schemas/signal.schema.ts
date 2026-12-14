@@ -10,7 +10,7 @@ import { geoQuerySchema } from './geo.schema';
  *       properties:
  *         signalId: { type: string, format: uuid }
  *         senderId: { type: string, format: uuid }
- *         viewCount: { type: integer, minimum: 0 }
+ *         viewCount: { type: integer, minimum: 0, description: Only returned to the signal author }
  *         note: { type: string, nullable: true }
  *         createdAt: { type: string, format: date-time }
  *         Sender:

@@ -25,6 +25,10 @@ export const config = {
   jwtSecret: process.env.JWT_SECRET || "",
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || "7d",
 
+  get radarAllowUnverifiedUsers() {
+    return process.env.RADAR_ALLOW_UNVERIFIED_USERS === "true";
+  },
+
   get eventAdminUserIds() {
     return (process.env.RADAR_EVENT_ADMIN_USER_IDS ?? "").split(",")
       .map((id) => id.trim().toLowerCase())
