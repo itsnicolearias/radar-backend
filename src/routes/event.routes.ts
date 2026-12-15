@@ -188,6 +188,18 @@ router.get(
  *           schema:
  *             type: object
  *             description: A subset of event fields. If changing location, supply one complete location variant from CreateEvent. Provided dates are validated against stored dates.
+ *         multipart/form-data:
+ *           schema:
+ *             type: object
+ *             required: [event, image]
+ *             properties:
+ *               event:
+ *                 type: string
+ *                 description: JSON-encoded update fields. Use {} to replace only the cover.
+ *               image:
+ *                 type: string
+ *                 format: binary
+ *                 description: JPEG, PNG, or WebP cover up to 5 MB
  *     responses:
  *       200:
  *         description: The updated event
