@@ -7,12 +7,13 @@ import { io, type Socket } from "socket.io-client"
 import request from "supertest"
 import { QueryTypes } from "sequelize"
 import app from "../app"
+import { swaggerSpec } from "../config/swagger"
 import { config } from "../config/config"
 import { initializeSocket } from "../config/socket"
 import { sendEmail } from "../config/email"
 import { center, planId, phase1Fixtures } from "../commands/phase1-fixtures"
 import { generateToken } from "../utils/jwt"
-import { Event, Message, Notification, sequelize, User } from "../models"
+import { Event, Message, Notification, sequelize, Signal, User } from "../models"
 import seedRadar from "../seeders/20261208121500-create-radar-institutional-account"
 import { runStoredImport } from "../services/event-import/event-import.postgres"
 import { proximity } from "../services/radar.service"
@@ -70,6 +71,13 @@ afterEach(async () => {
 afterAll(async () => {
   await sockets.close()
   await setup.afterAll()
+})
+
+it("serves the Swagger UI contract as JSON for client tooling", async () => {
+  const { body } = await api.get("/api/openapi.json").expect("Content-Type", /json/).expect(200)
+  expect(body).toEqual(swaggerSpec)
+  expect(body.components.schemas.Event.properties).not.toHaveProperty("whatsappGroupUrl")
+  expect(body.components.schemas.CreateEvent.properties.whatsappGroupUrl.writeOnly).toBe(true)
 })
 
 it("filters local sessions and access before paging, resolves public detail without identity", async () => {
@@ -258,6 +266,49 @@ it("ranks 27 markers without precise personal coordinates and excludes stale ses
   expect((await read()).signals).toHaveLength(0)
   await api.delete("/api/users/location").set(auth(sol)).expect(204)
   expect((await read()).users).toEqual([])
+})
+
+it("allows simultaneous replies to each other's signals without a foreign key deadlock", async () => {
+  const fromSol = await Signal.create({ senderId: sol.userId, note: "Hola" })
+  const fromLuna = await Signal.findOne({ where: { senderId: luna.userId }, rejectOnEmpty: true })
+  const reply = (sender: User, signal: Signal) =>
+    api
+      .post("/api/messages")
+      .set(auth(sender))
+      .send({
+        receiverId: signal.senderId,
+        signalId: signal.get("signalId"),
+        content: "Respuesta",
+      })
+
+  // Both transactions must own their sender lock before checking the receiver foreign key.
+  let release!: () => void
+  const ready = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let waiting = 0
+  Message.addHook("beforeCreate", "crossedReplies", async () => {
+    if (++waiting === 2) release()
+    await ready
+  })
+  try {
+    const responses = await Promise.all([reply(sol, fromLuna), reply(luna, fromSol)])
+    expect(responses.map((r) => r.status)).toEqual([201, 201])
+    expect(await Notification.count({ where: { type: NotificationType.SIGNAL_REPLY } })).toBe(2)
+  } finally {
+    release()
+    Message.removeHook("beforeCreate", "crossedReplies")
+  }
+})
+
+it("keeps the per-sender reply limit atomic when two requests compete for the last slot", async () => {
+  const signal = await Signal.findOne({ where: { senderId: luna.userId }, rejectOnEmpty: true })
+  const data = { receiverId: luna.userId, signalId: signal.get("signalId") as string, content: "Hola" }
+  await Message.bulkCreate(Array.from({ length: 9 }, () => ({ ...data, senderId: sol.userId, isRead: false })))
+  const reply = () => api.post("/api/messages").set(auth(sol)).send(data)
+  const responses = await Promise.all([reply(), reply()])
+  expect(responses.map((r) => r.status).sort()).toEqual([201, 429])
+  expect(await Message.count()).toBe(10)
 })
 
 it("checks quoted replies over HTTP and real sockets, including pending connections", async () => {

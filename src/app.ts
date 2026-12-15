@@ -13,6 +13,7 @@ dotenv.config()
 
 const app: Application = express()
 
+// Client generators and contract tests consume the same specification as Swagger UI.
 app.get("/api/openapi.json", (_req, res) => res.json(swaggerSpec))
 app.use("/api/docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec))
 
