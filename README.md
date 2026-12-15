@@ -279,6 +279,12 @@ ENUMs are defined in TypeScript for type safety while using VARCHAR in the datab
 ### Testing Strategy
 Integration tests focus on API endpoints with real database interactions to ensure end-to-end functionality.
 
+## Portadas de eventos de la comunidad
+
+Los usuarios pueden elegir una portada al crear o editar su propio evento. `POST /api/events` y `PUT /api/events/:eventId` aceptan `multipart/form-data` con un campo `event` que contiene el mismo JSON y un archivo `image` JPEG, PNG o WebP de hasta 5 MB. El formato JSON existente sigue disponible para operaciones sin imagen.
+
+Las portadas se guardan en Cloudinary usando las credenciales `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` y `CLOUDINARY_API_SECRET`. La migración `20261215120000` agrega el identificador interno de Cloudinary para reemplazar o limpiar la foto al borrar el evento. Ejecutar `npm run build` y `npm run migrations:run` antes de desplegar esta versión. La URL se entrega en `imageUrl` y los clientes usan `imageAuthorized` para mostrarla.
+
 ## Moderación de eventos importados
 
 Prepara la cuenta institucional según la sección siguiente. Configura `RADAR_EVENT_ADMIN_USER_IDS` con los UUID de las cuentas verificadas que pueden moderar eventos, separados por comas. Una lista vacía deniega el acceso administrativo.

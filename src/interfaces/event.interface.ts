@@ -38,6 +38,7 @@ export interface EventAttributes extends EventLocationAttributes {
   organizerName: string | null;
   publicationStatus: typeof EVENT_PUBLICATION_STATUSES[number];
   imageUrl: string | null;
+  coverCloudinaryPublicId: string | null;
   readonly imageAuthorized?: boolean;
   lastVerifiedAt: Date | null;
   ticketUrl: string | null;

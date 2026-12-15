@@ -3,6 +3,7 @@ import eventController from "../controllers/event.controller";
 import { eventIdSchema } from "../schemas/event.schema";
 import { badRequest } from "../utils/errors";
 import { geocodedEventRateLimit } from "../middlewares/place-rate-limit.middleware";
+import { receiveEventCover } from "../middlewares/profile-image-upload.middleware";
 import { authenticate } from "../middlewares/auth.middleware";
 
 const router = Router();
@@ -28,6 +29,18 @@ router.param("eventId", (_req, _res, next, eventId) => {
  *         application/json:
  *           schema:
  *             $ref: '#/components/schemas/CreateEvent'
+ *         multipart/form-data:
+ *           schema:
+ *             type: object
+ *             required: [event, image]
+ *             properties:
+ *               event:
+ *                 type: string
+ *                 description: JSON-encoded CreateEvent payload
+ *               image:
+ *                 type: string
+ *                 format: binary
+ *                 description: JPEG, PNG, or WebP cover up to 5 MB
  *     responses:
  *       201:
  *         description: The event was successfully created
@@ -121,6 +134,7 @@ router.param("eventId", (_req, _res, next, eventId) => {
 router.post(
   "/",
   authenticate,
+  receiveEventCover,
   geocodedEventRateLimit,
   eventController.create
 );
@@ -208,6 +222,7 @@ router.get("/:eventId", authenticate, eventController.findById);
 router.put(
   "/:eventId",
   authenticate,
+  receiveEventCover,
   geocodedEventRateLimit,
   eventController.update
 );

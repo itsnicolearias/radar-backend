@@ -9,6 +9,7 @@ import addEventGeocoding from "../migrations/20261207122000-add-event-geocoding"
 import validateEventGeocoding from "../migrations/20261207123000-validate-event-geocoding";
 import moderationMigration from "../migrations/20261208120000-add-official-event-metadata";
 import accountTypeMigration from "../migrations/20261208121000-add-user-account-type";
+import coversMigration from "../migrations/20261215120000-add-event-cover-cloudinary-id";
 import schedulesMigration from "../migrations/20261209120000-add-event-schedules";
 import observationsMigration from "../migrations/20261208122000-add-municipal-event-observations";
 import type { SourceEvent } from "../interfaces/event-source-adapter.interface";
@@ -128,6 +129,7 @@ describe("Official and external event moderation", () => {
     await accountTypeMigration.up(queryInterface);
     await observationsMigration.up(queryInterface);
     await schedulesMigration.up(queryInterface);
+    await coversMigration.up(queryInterface);
     await seedRadar.up(queryInterface);
     await seedRadar.up(queryInterface);
   }, 30000);

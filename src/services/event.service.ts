@@ -1,9 +1,12 @@
+import { randomUUID } from "node:crypto";
 import { Op, type FindAttributeOptions, type FindOptions, type Transaction, UniqueConstraintError } from "sequelize";
 import { conflict, forbidden, notFound, validationError } from "../utils/errors";
 import type { CreateEventInput, EventAttributes, UpdateEventInput } from "../interfaces/event.interface";
 import type { EventListQuery } from "../schemas/event.schema";
 import type { GeoQueryInput } from "../schemas/geo.schema";
 import { prepareEventLocation } from "./event-location.service";
+import { deleteEventCover, uploadEventCover } from "./image-storage/cloudinary.provider";
+import logger from "../utils/logger";
 import { assertSearchRadius } from "./subscription-radius.service";
 import { Event, EventInterest, User, sequelize } from "../models";
 
@@ -29,6 +32,7 @@ function visibleEvents(userId?: string) {
 
 function publicEventData(event: Event) {
   const data = event.toJSON();
+  delete (data as Partial<EventAttributes>).coverCloudinaryPublicId;
   return event.sourceType === "user" ? data : { ...data, Organizer: null };
 }
 
@@ -42,6 +46,28 @@ function assertOwned(event: Event | null, userId: string): asserts event is Even
   assertVisible(event, userId);
   if (event.sourceType !== "user") throw notFound("Event not found");
   if (event.userId !== userId) throw forbidden("You are not authorized to update this event");
+}
+
+async function discardCover(eventId: string, publicId?: string | null) {
+  if (!publicId) return;
+  try {
+    await deleteEventCover(publicId, eventId);
+  } catch (error) {
+    logger.error("Failed to clean up an event cover", { eventId, error });
+  }
+}
+
+async function withUploadedCover<T>(
+  eventId: string, file: Express.Multer.File | undefined, save: (_fields: Partial<EventAttributes>) => Promise<T>,
+) {
+  if (!file) return save({});
+  const cover = await uploadEventCover(file, eventId);
+  try {
+    return await save({ imageUrl: cover.secureUrl, coverCloudinaryPublicId: cover.publicId });
+  } catch (error) {
+    await discardCover(eventId, cover.publicId);
+    throw error;
+  }
 }
 
 const RADAR_EVENT_LOOKAHEAD_MS = 24 * 60 * 60 * 1000;
@@ -95,7 +121,7 @@ class EventService {
     });
   }
 
-  async create(eventData: CreateEventInput, userId: string) {
+  async create(eventData: CreateEventInput, userId: string, cover?: Express.Multer.File) {
     if (eventData.endDate <= eventData.startDate) {
       throw validationError("endDate must be after startDate");
     }
@@ -105,7 +131,11 @@ class EventService {
 
     const { locationChange, ...fields } = eventData;
     const location = await prepareEventLocation(locationChange);
-    return Event.create({ ...fields, ...location, userId, isPublic: fields.isPublic ?? true });
+    const eventId = randomUUID();
+    const event = await withUploadedCover(eventId, cover, (image) =>
+      Event.create({ ...fields, ...location, ...image, eventId, userId, isPublic: fields.isPublic ?? true }),
+    );
+    return publicEventData(event);
   }
 
   async findAll({ page = 1, limit = 10, all, category, geo }: EventListQuery, userId?: string) {
@@ -153,16 +183,18 @@ class EventService {
     return publicEventData(event);
   }
 
-  async update(eventId: string, eventData: UpdateEventInput, userId: string) {
+  async update(eventId: string, eventData: UpdateEventInput, userId: string, cover?: Express.Multer.File) {
     const { locationChange, ...fields } = eventData;
-    // Authorize before contacting Georef and avoid holding the row lock during the request.
-    if (locationChange?.locationSource === "geocoded") {
+    // Authorize before provider calls, then verify ownership again under the row lock.
+    if (cover || locationChange?.locationSource === "geocoded") {
       assertOwned(await Event.findByPk(eventId), userId);
     }
     const location = locationChange && await prepareEventLocation(locationChange);
 
-    return sequelize.transaction(async (transaction) => {
-      const event = await Event.findByPk(eventId, { transaction, lock: transaction.LOCK.UPDATE });
+    let previousCover: string | null | undefined;
+    const updated = await withUploadedCover(eventId, cover, (image) => sequelize.transaction(async (transaction) => {
+      const events = cover ? Event.unscoped() : Event;
+      const event = await events.findByPk(eventId, { transaction, lock: transaction.LOCK.UPDATE });
       assertOwned(event, userId);
 
       if (eventData.startDate !== undefined || eventData.endDate !== undefined) {
@@ -173,11 +205,12 @@ class EventService {
         }
       }
 
+      if (cover) previousCover = event.coverCloudinaryPublicId;
       if (location?.locationSource === null && event.locationSource !== null) {
         if (location.location !== event.location || location.latitude !== event.latitude || location.longitude !== event.longitude) {
           throw validationError("Confirm the new event location with an explicit locationSource");
         }
-        await event.update(fields, { transaction });
+        await event.update({ ...fields, ...image }, { transaction });
       } else {
         if (
           location?.locationSource === "manual" &&
@@ -189,22 +222,26 @@ class EventService {
         ) {
           location.countryCode = event.countryCode;
         }
-        await event.update({ ...fields, ...location }, { transaction });
+        await event.update({ ...fields, ...location, ...image }, { transaction });
       }
       return this.findById(eventId, userId, transaction);
-    });
+    }));
+    await discardCover(eventId, previousCover);
+    return updated;
   }
 
   async delete(eventId: string, userId: string) {
-    await sequelize.transaction(async (transaction) => {
-      const event = await Event.findByPk(eventId, { transaction, lock: transaction.LOCK.UPDATE });
+    const publicId = await sequelize.transaction(async (transaction) => {
+      const event = await Event.unscoped().findByPk(eventId, { transaction, lock: transaction.LOCK.UPDATE });
       assertVisible(event, userId);
       if (event.sourceType !== "user") throw notFound("Event not found");
       if (event.userId !== userId) {
         throw forbidden("You are not authorized to delete this event");
       }
       await event.destroy({ transaction });
+      return event.coverCloudinaryPublicId;
     });
+    await discardCover(eventId, publicId);
   }
 
   async addInterest(eventId: string, userId: string) {

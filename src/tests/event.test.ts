@@ -6,10 +6,12 @@ import app from "../app";
 import { config } from "../config/config";
 import { georefAddress } from "./fixtures/georef";
 import { GeoapifyProvider } from "../services/geocoding/geoapify.provider";
+import * as cloudinary from "../services/image-storage/cloudinary.provider";
 import { reserveGeoapifyCredit } from "../services/geocoding/geocoding-budget";
 import { Event, Subscription, sequelize } from "../models";
 import accountTypeMigration from "../migrations/20261208121000-add-user-account-type";
 import moderationMigration from "../migrations/20261208120000-add-official-event-metadata";
+import coversMigration from "../migrations/20261215120000-add-event-cover-cloudinary-id";
 import schedulesMigration from "../migrations/20261209120000-add-event-schedules";
 import observationsMigration from "../migrations/20261208122000-add-municipal-event-observations";
 import radarDiscoveryMigration from "../migrations/20261210120000-add-radar-discovery-preferences";
@@ -94,6 +96,7 @@ describe("Event API", () => {
     await accountTypeMigration.up(sequelize.getQueryInterface());
     await observationsMigration.up(sequelize.getQueryInterface());
     await schedulesMigration.up(sequelize.getQueryInterface());
+    await coversMigration.up(sequelize.getQueryInterface());
     const { default: optionalCountryMigration } = await import("../migrations/20261209130000-allow-manual-event-without-country");
     await optionalCountryMigration.up(sequelize.getQueryInterface());
     await radarDiscoveryMigration.up(sequelize.getQueryInterface());
@@ -136,6 +139,41 @@ describe("Event API", () => {
     const publicEvent = await createEvent({ latitude: -90, longitude: 180 }, visitor);
     expect(publicEvent.status).toBe(201);
     expect(publicEvent.body.isPublic).toBe(true);
+  });
+
+  it("uploads a cover with the event, exposes it in Events and Radar, and cleans up when replaced or deleted", async () => {
+    const first = { secureUrl: "https://res.cloudinary.com/radar/image/upload/first.png", publicId: "first" };
+    const second = { secureUrl: "https://res.cloudinary.com/radar/image/upload/second.png", publicId: "second" };
+    const upload = jest.spyOn(cloudinary, "uploadEventCover").mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    const remove = jest.spyOn(cloudinary, "deleteEventCover").mockResolvedValue(undefined);
+    const png = Buffer.from("89504e470d0a1a0a", "hex");
+    const data = { ...validEvent(), startDate: new Date(Date.now() + hour).toISOString() };
+    const create = () => request(app).post(events).set("Authorization", auth(owner)).field("event", JSON.stringify(data));
+    await create().attach("image", Buffer.from("text"), { filename: "cover.png", contentType: "image/png" }).expect(400);
+    expect(upload).not.toHaveBeenCalled();
+
+    const created = await create().attach("image", png, "cover.png").expect(201);
+    const id = created.body.eventId;
+    expect(created.body).toMatchObject({ imageUrl: first.secureUrl, imageAuthorized: true });
+    expect(created.body).not.toHaveProperty("coverCloudinaryPublicId");
+    expect((await Event.unscoped().findByPk(id))?.coverCloudinaryPublicId).toBe(first.publicId);
+    const cover = { eventId: id, imageUrl: first.secureUrl, imageAuthorized: true };
+    await request(app).get(`${events}/${id}`).set("Authorization", auth(visitor)).expect(200)
+      .expect(({ body }) => expect(body).toMatchObject(cover));
+    await request(app).get(`${events}?all=true`).expect(200)
+      .expect(({ body }) => expect(body).toEqual(expect.arrayContaining([expect.objectContaining(cover)])));
+    await request(app).get(radar).query({ latitude: data.latitude, longitude: data.longitude, radius: 1000 })
+      .set("Authorization", auth(visitor)).expect(200)
+      .expect(({ body }) => expect(body.data.events).toEqual(expect.arrayContaining([expect.objectContaining(cover)])));
+
+    const update = (userId: string) => request(app).put(`${events}/${id}`).set("Authorization", auth(userId))
+      .field("event", "{}").attach("image", png, "cover.png");
+    await update(visitor).expect(403);
+    expect(upload).toHaveBeenCalledTimes(1);
+    await update(owner).expect(200).expect(({ body }) => expect(body.imageUrl).toBe(second.secureUrl));
+    expect(remove).toHaveBeenCalledWith(first.publicId, id);
+    await request(app).delete(`${events}/${id}`).set("Authorization", auth(owner)).expect(204);
+    expect(remove).toHaveBeenCalledWith(second.publicId, id);
   });
 
   const equalDate = daysFromNow(2);
