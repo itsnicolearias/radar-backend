@@ -59,6 +59,16 @@ it("prioritizes JSON-LD and reads missing fields from the municipal detail", () 
   })
 })
 
+it("keeps the full visible Agenda description when JSON-LD contains an excerpt", () => {
+  const first = "Texto de la muestra fotográfica. ".repeat(30).trim()
+  const last = "La actividad incluye una visita guiada & un taller."
+  const html = fixture("agenda-exhibition.html")
+    .replace("La exposición se visita de martes a viernes entre las 9 y las 13.",
+      `<p>${first}</p><script>ignored()</script><p>La actividad incluye una visita guiada &amp; un taller.</p>`)
+    + '<script type="application/ld+json">{"@type":"Event","description":"Extracto de la muestra"}</script>'
+  expect(parseAgendaDetail(html, exhibitionUrl)?.description).toBe(`${first}\n\n${last}`)
+})
+
 it("keeps ambiguous date ranges and expands explicit visiting days", () => {
   const event = { ...fair(), start: "2026-12-08T20:00", end: "2026-12-10T09:00" }
   expect(normalizeEvent({ ...event, timing: "continuous" })).toMatchObject({
@@ -170,6 +180,23 @@ it("reads paginated Agenda cards, matches Capital Cultural referrals, and retain
     reviewStatus: "pending", startsAt: "2026-10-23T12:00:00.000Z", scheduleType: "daily", issues: ["geocoding_skipped"],
     event: { start: "2026-10-23", end: "2027-02-07", address: "Piedras 7352, barrio Guadalupe" },
   })
+})
+
+it("uses the complete WordPress content and falls back to the venue description before the excerpt", async () => {
+  const excerpt = { rendered: "<p>Extracto de la propuesta.</p>" }
+  const paragraphs = ["Descripción ampliada de la propuesta. ".repeat(25).trim(), "Visita acompañada."]
+  const content = { rendered: paragraphs.map((paragraph) => `<p>${paragraph}</p>`).join("") }
+  const venue = fixture("culture-venue.html").replace("<dl><dt>Horarios", '<div class="ccp-modal__content">Información de la sede.<br>Traer agua.</div><dl><dt>Horarios')
+  const proposalSource = (postContent?: typeof content) => capitalCulturalAdapter(source({
+    [cultureHome]: `<section id="agenda"><a class="cci-card" href="${proposalUrl}"></a></section>`,
+    [venueUrl]: venue,
+    [apiUrl]: JSON.stringify({ id: 32517, excerpt, content: postContent }),
+  }))
+
+  const complete = (await proposalSource(content).list()).events[0]
+  expect(complete.description).toBe(paragraphs.join("\n\n"))
+  const fallback = (await proposalSource().list()).events[0]
+  expect(fallback.description).toBe("Información de la sede.\nTraer agua.")
 })
 
 it("uses the public Capital Cultural data feed when cards are populated by JavaScript", async () => {
@@ -327,4 +354,29 @@ it("applies robots rules on a configured origin and blocks redirects to other do
   } finally {
     request.mockRestore()
   }
+})
+
+it("finds the Agenda cover and uses the designated image when structured metadata is invalid", () => {
+  const html = fixture("agenda-exhibition.html").replace(
+    '<h1 class="evento-titulo">', '<div class="evento-imagen"><img src="/uploads/feria.webp"></div><h1 class="evento-titulo">',
+  )
+  const meta = (image: unknown) => `<script type="application/ld+json">${JSON.stringify({ "@type": "Event", image })}</script>`
+  expect(parseAgendaDetail(html + meta([{ contentUrl: "/uploads/oficial.webp" }]), exhibitionUrl)?.imageUrl)
+    .toBe("https://agenda.santafeciudad.gov.ar/uploads/oficial.webp")
+  expect(parseAgendaDetail(html + meta(["https://user@example.org/photo.png", "http://example.org/cover.png"]), exhibitionUrl)?.imageUrl)
+    .toBe("https://agenda.santafeciudad.gov.ar/uploads/feria.webp")
+  expect(parseAgendaDetail(fixture("agenda-exhibition.html"), exhibitionUrl)?.imageUrl).toBeUndefined()
+})
+
+it("finds the featured cover on a Capital Cultural proposal", async () => {
+  const venue = fixture("culture-venue.html").replace(
+    '<h2 class="ccp-modal__title">', '<img class="ccp-modal__image" data-src="/capitalcultural/uploads/cover.webp"><h2 class="ccp-modal__title">',
+  )
+  const read = source({
+    [cultureHome]: `<section id="agenda"><a class="cci-card" href="${proposalUrl}"></a></section>`,
+    [venueUrl]: venue,
+    [apiUrl]: fixture("culture-proposal.json"),
+  })
+  expect((await capitalCulturalAdapter(read).list()).events[0].imageUrl)
+    .toBe("https://www.santafeciudad.gov.ar/capitalcultural/uploads/cover.webp")
 })

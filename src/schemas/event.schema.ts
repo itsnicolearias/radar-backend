@@ -119,6 +119,10 @@ import { venueNameSchema } from "./place.schema";
  *           type: string
  *           format: uri
  *           nullable: true
+ *         imageAuthorized:
+ *           type: boolean
+ *           readOnly: true
+ *           description: Whether the published cover was authorized for public display.
  *         lastVerifiedAt:
  *           type: string
  *           format: date-time
