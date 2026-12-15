@@ -2,7 +2,7 @@ import { load } from "cheerio"
 import type { EventSourceAdapter, SourceEvent } from "../../interfaces/event-source-adapter.interface"
 import { normalizeEventText } from "../../utils/normalize-event-text"
 import { inspectScheduleDescription, reportedDatedSessions } from "./event-schedule"
-import type { ReadSource } from "./source-http"
+import { sourceImageUrl, type ReadSource } from "./source-http"
 
 export const agendaListing = "https://agenda.santafeciudad.gov.ar/eventos/"
 
@@ -22,6 +22,20 @@ export function textValue(value: unknown) {
   if (typeof value !== "string") return undefined
   const text = value.replace(/\s+/g, " ").trim()
   return text && !/^[—–-]$/.test(text) ? text : undefined
+}
+
+export function descriptionText(elements: ReturnType<ReturnType<typeof load>>) {
+  const body = elements.clone()
+  body.find("script, style, template, iframe, noscript").remove()
+  body.find("br").replaceWith("\n")
+  body.find("div, p, li, section, blockquote, h1, h2, h3, h4, h5, h6").before("\n").after("\n")
+  const text = body.text().replace(/\r\n?/g, "\n").replace(/[^\S\n]+/g, " ")
+    .replace(/ *\n */g, "\n").replace(/\n{3,}/g, "\n\n").trim()
+  return textValue(text) ? text : undefined
+}
+
+export function renderedDescription(value: unknown) {
+  return typeof value === "string" && value.trim() ? descriptionText(load(value, {}, false).root()) : undefined
 }
 
 type JsonObject = Record<string, unknown>
@@ -87,11 +101,8 @@ export function parseAgendaDetail(html: string, url: string): SourceEvent | unde
   const description = detail.find(".evento-descripcion")
     .filter((_index, element) => normalizeEventText($(element).children("h3").text()) === "descripcion")
     .children("div")
-  const descriptionBody = description.clone()
-  descriptionBody.find("br").replaceWith("\n")
-  descriptionBody.find("div, p, li, section, blockquote, h4, h5, h6").before("\n").after("\n")
-  const descriptionText = descriptionBody.map((_index, element) => $(element).text()).get().join("\n")
-  const { dailyHours: describedHours, needsReview } = inspectScheduleDescription(descriptionText || narrative, schedule)
+  const fullDescription = descriptionText(description)
+  const { dailyHours: describedHours, needsReview } = inspectScheduleDescription(fullDescription ?? narrative, schedule)
   const location = object(schema.location)
   const price = sections.get("costo")
   const ticket = narrative?.match(/\bEntrada:\s*(\$[^.\n]+?)(?=\s+(?:Más información|Informes)|[.\n]|$)/i)?.[1]
@@ -114,19 +125,24 @@ export function parseAgendaDetail(html: string, url: string): SourceEvent | unde
   })
   const dateLabels = description.find("strong, b").map((_index, element) => $(element).text()).get()
     .filter((label) => /^\s*[·•-]?\s*\d{1,2}\/\d{1,2}\s*:\s*$/.test(label))
-  const datedSessions = !continuous && !dailyHours && !needsReview && !/\bhorarios?\b/i.test(descriptionText || narrative || "")
+  const datedSessions = !continuous && !dailyHours && !needsReview && !/\bhorarios?\b/i.test(fullDescription ?? narrative ?? "")
     ? reportedDatedSessions(dateLabels, begins, end, times) : undefined
   const id = $(".em-event-single").attr("class")?.match(/\bem-event-(\d+)\b/)?.[1]
   const canonical = agendaUrl($('link[rel="canonical"]').attr("href"), new URL(url)) ?? url
+  const image = detail.find(".evento-imagen img").first()
+  const imageUrl = [
+    ...[schema.image].flat().flatMap((entry) => [entry, object(entry).contentUrl, object(entry).url]),
+    image.attr("data-src"), image.attr("src"),
+  ].map((entry) => sourceImageUrl(entry, url)).find(Boolean)
   return {
     externalId: id ?? canonical, originalUrl: canonical, title,
-    description: (textValue(schema.description) ?? narrative)?.slice(0, 700),
+    description: fullDescription ?? renderedDescription(schema.description),
     category: textValue(detail.find(".evento-categorias a").map((_i, el) => $(el).text()).get().join(", ")),
     venue: textValue(location.name) ?? textValue(detail.find(".evento-donde a").first().text()),
     address: textValue(object(location.address).streetAddress) ??
       textValue(detail.find(".evento-donde p").eq(1).text()),
     organizer: textValue(object(schema.organizer).name) ?? sections.get("organizador"),
-    price: ticket ?? price,
+    imageUrl, price: ticket ?? price,
     start: begins, end, schedule, status,
     dailyHours, scheduleNeedsReview: multiday && !continuous && needsReview ? true : undefined,
     sessions: explicitSessions.length === subEvents.length && explicitSessions.length ? explicitSessions : datedSessions,

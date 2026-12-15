@@ -39,6 +39,8 @@ class Event extends Model<EventAttributes, EventCreationAttributes> implements E
   declare organizerName: string | null
   declare publicationStatus: EventAttributes["publicationStatus"]
   declare imageUrl: string | null
+  declare coverCloudinaryPublicId: string | null
+  declare readonly imageAuthorized: boolean
   declare lastVerifiedAt: Date | null
   declare ticketUrl: string | null
   declare currency: string | null
@@ -181,6 +183,13 @@ Event.init(
       type: DataTypes.TEXT,
       field: "image_url",
     },
+    coverCloudinaryPublicId: { type: DataTypes.TEXT, field: "cover_cloudinary_public_id" },
+    imageAuthorized: {
+      type: DataTypes.VIRTUAL(DataTypes.BOOLEAN, ["imageUrl", "publicationStatus"]),
+      get() {
+        return Boolean(this.getDataValue("imageUrl") && this.getDataValue("publicationStatus") === "published")
+      },
+    },
     lastVerifiedAt: {
       type: DataTypes.DATE,
       field: "last_verified_at",
@@ -196,7 +205,7 @@ Event.init(
   {
     sequelize,
     tableName: "events",
-    defaultScope: { attributes: { exclude: ["importSnapshot", "importCheckedAt", "importManualFields"] } },
+    defaultScope: { attributes: { exclude: ["importSnapshot", "importCheckedAt", "importManualFields", "coverCloudinaryPublicId"] } },
     timestamps: true,
     underscored: true,
   },

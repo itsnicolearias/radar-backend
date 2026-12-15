@@ -7,6 +7,13 @@ const municipalOrigins = ["https://agenda.santafeciudad.gov.ar", "https://www.sa
 export type SourceResponse = { status: number; body: string }
 export type ReadSource = (_url: string) => Promise<SourceResponse>
 
+export function sourceImageUrl(value: unknown, page: string) {
+  if (typeof value !== "string" || !value.trim() || !URL.canParse(value, page)) return undefined
+  const url = new URL(value, page)
+  return url.protocol === "https:" && !url.username && !url.password && url.href.length <= 2048
+    ? url.href : undefined
+}
+
 export function createMunicipalReader(sources: URL[] = []): ReadSource {
   const allowedOrigins = new Set([...municipalOrigins, ...sources.map((url) => url.origin)])
   const rules = new Map<string, ReturnType<typeof robotsParser>>()

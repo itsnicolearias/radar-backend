@@ -1,9 +1,9 @@
 import { load } from "cheerio"
 import type { EventSourceAdapter, SourceEvent } from "../../interfaces/event-source-adapter.interface"
-import { agendaListing, agendaUrl, displayedDates, object, parseAgendaDetail, textValue } from "./agenda.adapter"
+import { agendaListing, agendaUrl, descriptionText, displayedDates, object, parseAgendaDetail, renderedDescription, textValue } from "./agenda.adapter"
 import { normalizeEventText } from "../../utils/normalize-event-text"
 import { reportedDailyHours } from "./event-schedule"
-import type { ReadSource } from "./source-http"
+import { sourceImageUrl, type ReadSource } from "./source-http"
 
 export const cultureHome = "https://www.santafeciudad.gov.ar/capitalcultural/"
 
@@ -66,15 +66,20 @@ export function capitalCulturalAdapter(
     const readDetails = (scope: ReturnType<typeof $>, label: string) => textValue(
       scope.find("dt").filter((_i, el) => normalizeEventText($(el).text()) === label).first().next("dd").text(),
     )
-    const description = textValue(load(textValue(object(post.excerpt).rendered) ?? "", {}, false).text()) ??
-      field("content")?.slice(0, 350)
+    const description = renderedDescription(object(post.content).rendered) ??
+      descriptionText(modal.find(".ccp-modal__content").first()) ??
+      renderedDescription(object(post.excerpt).rendered)
     const dateLabel = textValue(modal.find(".ccp-meta__fecha").text())
     const [start, end] = displayedDates(dateLabel)
     const hours = readDetails(modal, "horarios")
     const state = normalizeEventText(modal.find(".ccp-estado").text())
     const status = /cancelad|suspendid/.test(state) ? "cancelled" : /postergad/.test(state) ? "postponed" : undefined
+    const image = modal.find("img.ccp-modal__image, .ccp-modal__media img").first()
+    const embeddedMedia = [object(post._embedded)["wp:featuredmedia"]].flat().map(object)
+    const imageUrl = [image.attr("data-src"), image.attr("src"), ...embeddedMedia.map((media) => media.source_url)]
+      .map((value) => sourceImageUrl(value, venuePage.href)).find(Boolean)
     return {
-      externalId: id, originalUrl: url.href, title: field("title"), description,
+      externalId: id, originalUrl: url.href, title: field("title"), description, imageUrl,
       category: field("kicker"), venue: field("espacio"),
       address: readDetails(modal, "direccion") ?? readDetails($.root(), "direccion"),
       organizer: readDetails(modal, "organizador"),

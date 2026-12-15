@@ -3,6 +3,7 @@ export interface SourceEvent {
   originalUrl: string
   title?: string
   description?: string
+  imageUrl?: string
   category?: string
   venue?: string
   address?: string

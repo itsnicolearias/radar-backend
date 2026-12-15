@@ -31,6 +31,7 @@ const fields = [
   "organizerName",
   "publicationStatus",
   "imageUrl",
+  "imageAuthorized",
   "lastVerifiedAt",
   "ticketUrl",
   "currency",

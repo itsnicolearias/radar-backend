@@ -27,7 +27,8 @@ class EventController {
     try {
       const event = await eventService.create(
         parseBody(createEventSchema, req.body),
-        authenticatedUserId(req)
+        authenticatedUserId(req),
+        req.file,
       );
       res.status(201).json(event);
     } catch (error) {
@@ -65,6 +66,7 @@ class EventController {
         req.params.eventId,
         parseBody(updateEventSchema, req.body),
         authenticatedUserId(req),
+        req.file,
       );
       res.json(event);
     } catch (error) {

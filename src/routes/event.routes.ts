@@ -4,6 +4,7 @@ import { eventIdSchema } from "../schemas/event.schema"
 import { badRequest } from "../utils/errors"
 import { geocodedEventRateLimit } from "../middlewares/place-rate-limit.middleware"
 import { authenticate } from "../middlewares/auth.middleware"
+import { receiveEventCover } from "../middlewares/profile-image-upload.middleware"
 
 import { cancelPlan, planAccess, reportEvent, reviewReports } from "../services/plan.service"
 import { requireEventModerator } from "../middlewares/event-moderator.middleware"
@@ -84,6 +85,18 @@ router.param("eventId", (_req, _res, next, eventId) => {
  *         application/json:
  *           schema:
  *             $ref: '#/components/schemas/CreateEvent'
+ *         multipart/form-data:
+ *           schema:
+ *             type: object
+ *             required: [event, image]
+ *             properties:
+ *               event:
+ *                 type: string
+ *                 description: JSON-encoded CreateEvent payload
+ *               image:
+ *                 type: string
+ *                 format: binary
+ *                 description: JPEG, PNG, or WebP cover up to 5 MB
  *     responses:
  *       201:
  *         description: The event was successfully created
@@ -184,7 +197,7 @@ router.param("eventId", (_req, _res, next, eventId) => {
  *       403:
  *         description: The radius exceeds the subscription plan limit.
  */
-router.post("/", authenticate, geocodedEventRateLimit, eventController.create)
+router.post("/", authenticate, receiveEventCover, geocodedEventRateLimit, eventController.create)
 router.get("/", optional, eventController.findAll)
 
 /**
@@ -235,6 +248,18 @@ router.get("/", optional, eventController.findAll)
  *               imageUrl: { type: string, format: uri, nullable: true }
  *               whatsappGroupUrl: { type: string, format: uri, nullable: true, writeOnly: true }
  *             description: A subset of event fields. If changing location, supply one complete location variant from CreateEvent. Provided dates are validated against stored dates.
+ *         multipart/form-data:
+ *           schema:
+ *             type: object
+ *             required: [event, image]
+ *             properties:
+ *               event:
+ *                 type: string
+ *                 description: JSON-encoded update fields. Use {} to replace only the cover.
+ *               image:
+ *                 type: string
+ *                 format: binary
+ *                 description: JPEG, PNG, or WebP cover up to 5 MB
  *     responses:
  *       200:
  *         description: The updated event
@@ -268,7 +293,7 @@ router.get("/", optional, eventController.findAll)
  *         description: The event was not found
  */
 router.get("/:eventId", optional, eventController.findById)
-router.put("/:eventId", authenticate, geocodedEventRateLimit, eventController.update)
+router.put("/:eventId", authenticate, receiveEventCover, geocodedEventRateLimit, eventController.update)
 router.delete("/:eventId", authenticate, eventController.delete)
 
 /**

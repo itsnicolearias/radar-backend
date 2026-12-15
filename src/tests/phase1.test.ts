@@ -16,6 +16,7 @@ import { Event, Message, Notification, sequelize, User } from "../models"
 import seedRadar from "../seeders/20261208121500-create-radar-institutional-account"
 import { runStoredImport } from "../services/event-import/event-import.postgres"
 import { proximity } from "../services/radar.service"
+import * as cloudinary from "../services/image-storage/cloudinary.provider"
 import * as setup from "./setup"
 
 jest.mock("../config/email", () => ({ sendEmail: jest.fn().mockResolvedValue(undefined) }))
@@ -157,6 +158,24 @@ it("serializes the last seat, idempotent retries, group access and cancellation"
   await api.get(plan).expect(404)
   expect((await join(winner)).body.code).toBe("PLAN_CLOSED")
   expect(await Notification.count({ where: { type: NotificationType.PLAN_CANCELLED } })).toBe(1)
+})
+
+it("replaces a plan cover without exposing its storage ID or invitation", async () => {
+  const cover = { secureUrl: "https://res.cloudinary.com/radar/plan.png", publicId: "plan-cover" }
+  jest.spyOn(cloudinary, "uploadEventCover").mockResolvedValue(cover)
+  const remove = jest.spyOn(cloudinary, "deleteEventCover").mockResolvedValue(undefined)
+  await api
+    .put(plan)
+    .set(auth(sol))
+    .field("event", "{}")
+    .attach("image", Buffer.from("89504e470d0a1a0a", "hex"), "cover.png")
+    .expect(200)
+  const { body } = await api.get(plan).expect(200)
+  expect(body).toMatchObject({ imageUrl: cover.secureUrl, imageAuthorized: true, hasWhatsAppGroup: true })
+  expect(JSON.stringify(body)).not.toMatch(/coverCloudinaryPublicId|chat\.whatsapp|whatsappGroupUrl/)
+  await api.put(plan).set(auth(sol)).send({ imageUrl: null }).expect(200)
+  expect(remove).toHaveBeenCalledWith(cover.publicId, planId)
+  expect((await Event.unscoped().findByPk(planId))?.coverCloudinaryPublicId).toBeNull()
 })
 
 it("protects free creation and validates private invitation writes", async () => {
