@@ -54,8 +54,8 @@ function matchesField(field: keyof EventAttributes, left: unknown, right: unknow
   return isDeepStrictEqual(compare(left), compare(right))
 }
 
-export function mergeFields(event: Event, draft: Draft, category: string | undefined, previous?: Draft, created = false) {
-  const candidate = observedFields(draft, category)
+export function mergeFields(event: Event, draft: Draft, category: string | undefined, previous?: Draft, created = false, imageUrl?: string) {
+  const candidate = { ...observedFields(draft, category), imageUrl }
   // Legacy imports copied the original address and coordinates at creation.
   const managed: Record<string, unknown> = { ...(previous?.managed ?? (previous && {
     ...observedFields(previous, previous.event.category), location: originalLocation(previous),

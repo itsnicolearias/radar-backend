@@ -2,7 +2,7 @@ import { load } from "cheerio"
 import type { EventSourceAdapter, SourceEvent } from "../../interfaces/event-source-adapter.interface"
 import { normalizeEventText } from "../../utils/normalize-event-text"
 import { inspectScheduleDescription, reportedDatedSessions } from "./event-schedule"
-import type { ReadSource } from "./source-http"
+import { sourceImageUrl, type ReadSource } from "./source-http"
 
 export const agendaListing = "https://agenda.santafeciudad.gov.ar/eventos/"
 
@@ -129,6 +129,11 @@ export function parseAgendaDetail(html: string, url: string): SourceEvent | unde
     ? reportedDatedSessions(dateLabels, begins, end, times) : undefined
   const id = $(".em-event-single").attr("class")?.match(/\bem-event-(\d+)\b/)?.[1]
   const canonical = agendaUrl($('link[rel="canonical"]').attr("href"), new URL(url)) ?? url
+  const image = detail.find(".evento-imagen img").first()
+  const imageUrl = [
+    ...[schema.image].flat().flatMap((entry) => [entry, object(entry).contentUrl, object(entry).url]),
+    image.attr("data-src"), image.attr("src"),
+  ].map((entry) => sourceImageUrl(entry, url)).find(Boolean)
   return {
     externalId: id ?? canonical, originalUrl: canonical, title,
     description: fullDescription ?? renderedDescription(schema.description),
@@ -137,7 +142,7 @@ export function parseAgendaDetail(html: string, url: string): SourceEvent | unde
     address: textValue(object(location.address).streetAddress) ??
       textValue(detail.find(".evento-donde p").eq(1).text()),
     organizer: textValue(object(schema.organizer).name) ?? sections.get("organizador"),
-    price: ticket ?? price,
+    imageUrl, price: ticket ?? price,
     start: begins, end, schedule, status,
     dailyHours, scheduleNeedsReview: multiday && !continuous && needsReview ? true : undefined,
     sessions: explicitSessions.length === subEvents.length && explicitSessions.length ? explicitSessions : datedSessions,

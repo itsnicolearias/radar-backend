@@ -3,7 +3,7 @@ import type { EventSourceAdapter, SourceEvent } from "../../interfaces/event-sou
 import { agendaListing, agendaUrl, descriptionText, displayedDates, object, parseAgendaDetail, renderedDescription, textValue } from "./agenda.adapter"
 import { normalizeEventText } from "../../utils/normalize-event-text"
 import { reportedDailyHours } from "./event-schedule"
-import type { ReadSource } from "./source-http"
+import { sourceImageUrl, type ReadSource } from "./source-http"
 
 export const cultureHome = "https://www.santafeciudad.gov.ar/capitalcultural/"
 
@@ -74,8 +74,12 @@ export function capitalCulturalAdapter(
     const hours = readDetails(modal, "horarios")
     const state = normalizeEventText(modal.find(".ccp-estado").text())
     const status = /cancelad|suspendid/.test(state) ? "cancelled" : /postergad/.test(state) ? "postponed" : undefined
+    const image = modal.find("img.ccp-modal__image, .ccp-modal__media img").first()
+    const embeddedMedia = [object(post._embedded)["wp:featuredmedia"]].flat().map(object)
+    const imageUrl = [image.attr("data-src"), image.attr("src"), ...embeddedMedia.map((media) => media.source_url)]
+      .map((value) => sourceImageUrl(value, venuePage.href)).find(Boolean)
     return {
-      externalId: id, originalUrl: url.href, title: field("title"), description,
+      externalId: id, originalUrl: url.href, title: field("title"), description, imageUrl,
       category: field("kicker"), venue: field("espacio"),
       address: readDetails(modal, "direccion") ?? readDetails($.root(), "direccion"),
       organizer: readDetails(modal, "organizador"),

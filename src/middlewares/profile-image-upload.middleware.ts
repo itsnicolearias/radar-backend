@@ -5,7 +5,7 @@ import { MAX_PROFILE_IMAGE_SIZE, validateProfileImage } from "../services/image-
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: MAX_PROFILE_IMAGE_SIZE, files: 1 },
+  limits: { fileSize: MAX_PROFILE_IMAGE_SIZE, files: 1, fields: 1 },
   fileFilter: (_req, file, callback) => {
     if (!["image/jpeg", "image/png", "image/webp"].includes(file.mimetype)) {
       callback(Boom.badRequest("Only JPEG, PNG, and WebP files are allowed."))
@@ -15,11 +15,13 @@ const upload = multer({
   },
 })
 
-export const receiveProfileImage = (req: Request, res: Response, next: NextFunction) => {
+function receiveImage(req: Request, res: Response, next: NextFunction, subject: string) {
   upload.single("image")(req, res, (error: unknown) => {
     if (error) {
-      if (error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE") {
-        return next(Boom.entityTooLarge("Profile images must not exceed 5 MB."))
+      if (error instanceof multer.MulterError) {
+        return next(error.code === "LIMIT_FILE_SIZE"
+          ? Boom.entityTooLarge(`${subject} images must not exceed 5 MB.`)
+          : Boom.badRequest("Invalid image upload."))
       }
       return next(error)
     }
@@ -35,4 +37,21 @@ export const receiveProfileImage = (req: Request, res: Response, next: NextFunct
       next(validationError)
     }
   })
+}
+
+export const receiveProfileImage = (req: Request, res: Response, next: NextFunction) =>
+  receiveImage(req, res, next, "Profile")
+
+export function receiveEventCover(req: Request, res: Response, next: NextFunction) {
+  if (!req.is("multipart/form-data")) return next()
+  return receiveImage(req, res, (error?: unknown) => {
+    if (error) return next(error)
+    try {
+      if (typeof req.body.event !== "string") throw new Error()
+      req.body = JSON.parse(req.body.event)
+    } catch {
+      return next(Boom.badRequest("The 'event' field must contain JSON."))
+    }
+    return next()
+  }, "Event cover")
 }
