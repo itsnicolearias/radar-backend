@@ -1,6 +1,6 @@
 import request from 'supertest';
 import app from '../app';
-import { beforeAll, afterAll, afterEach } from './setup';
+import * as setup from './setup';
 import User from '../models/user.model';
 import Message from '../models/message.model';
 
@@ -10,10 +10,10 @@ describe.skip('GET /api/messages', () => {
   let user3: User;
   let token1: string;
 
-  beforeAll()
-  afterAll();
+  beforeAll(setup.beforeAll);
+  afterAll(setup.afterAll);
 
-  afterEach();
+  afterEach(setup.afterEach);
 
   beforeEach(async () => {
     // Create users
@@ -62,10 +62,6 @@ describe.skip('GET /api/messages', () => {
       isRead: false,
     });
   });
-
-  afterAll();
-
-  afterEach();
 
   it('should return recent conversations', async () => {
     const res = await request(app)
