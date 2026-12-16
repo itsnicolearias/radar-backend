@@ -4,7 +4,7 @@ A social networking backend API built with Node.js, TypeScript, Express, Sequeli
 
 ## Features
 
-- User authentication with JWT
+- JWT authentication with password or [Google Identity Services](DOCS/google-auth.md)
 - User profiles with customizable settings
 - Connection requests (friend system)
 - Real-time messaging with Socket.io
@@ -125,6 +125,8 @@ The Swagger UI provides:
 ### Authentication
 - `POST /api/auth/register` - Register new user
 - `POST /api/auth/login` - Login user
+- `POST /api/auth/google` - Sign in or register with a Google ID token
+- `POST /api/auth/google/link` - Link Google using a Radar session and the current password
 - `POST /api/auth/resend-verification` - Resend verification email
 
 ### Users

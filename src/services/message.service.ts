@@ -140,7 +140,7 @@ export const getRecentConversations = async (
 
       const otherUser = await User.scope("personal").findByPk(otherUserId, {
         attributes: {
-          exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
+          exclude: ["passwordHash", "emailVerificationToken", "googleId", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
           include: [
             [
               sequelize.fn(
@@ -231,7 +231,7 @@ export const getMessagesBetweenUsers = async (userId1: string, userId2: string) 
           as: "Sender",
           where: { accountType: "personal" },
           attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
+            exclude: ["passwordHash", "emailVerificationToken", "googleId", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
             include: [
               [
                 sequelize.fn(
@@ -262,7 +262,7 @@ export const getMessagesBetweenUsers = async (userId1: string, userId2: string) 
           as: "Receiver",
           where: { accountType: "personal" },
           attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
+            exclude: ["passwordHash", "emailVerificationToken", "googleId", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
             include: [
               [
                 sequelize.fn(

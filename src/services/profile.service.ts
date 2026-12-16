@@ -59,7 +59,7 @@ export const updateProfile = async (userId: string, data: UpdateProfileInput) =>
           const user = await getUserForUpdate(userId, transaction)
           await updateRadarUser(user, parsed.User, transaction)
           userInfo = await User.scope("personal").findByPk(userId, {
-            attributes: { exclude: ["passwordHash", "emailVerificationToken"] },
+            attributes: { exclude: ["passwordHash", "emailVerificationToken", "googleId"] },
             transaction,
           })
         }

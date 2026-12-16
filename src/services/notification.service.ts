@@ -45,7 +45,7 @@ export const getNotificationsByUserId = async (userId: string) => {
                 model: User,
                 as: "User",
                 attributes: {
-                  exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName"],
+                  exclude: ["passwordHash", "emailVerificationToken", "googleId", "isVerified", "email", "birthDate", "firstName", "lastName"],
                   include: [ "userId", "displayName"  ],
                 }, 
                 include: [

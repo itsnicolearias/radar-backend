@@ -12,6 +12,8 @@ jest.mock("node:path", () => {
 it("loads route operations and schema annotations when paths use Windows separators", () => {
   const spec = swaggerSpec as swaggerJsdoc.OAS3Definition
   expect(spec.paths).toMatchObject({
+    "/api/auth/google": { post: { security: [], responses: { "201": expect.any(Object) } } },
+    "/api/auth/google/link": { post: { security: [{ bearerAuth: [] }] } },
     "/api/auth/login": { post: expect.any(Object) },
     "/api/events": { get: expect.any(Object) },
     "/api/admin/events/drafts": { get: expect.any(Object) },
