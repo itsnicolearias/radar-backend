@@ -140,7 +140,7 @@ export const getRecentConversations = async (
 
       const otherUser = await User.scope("personal").findByPk(otherUserId, {
         attributes: {
-          exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
+          exclude: ["passwordHash", "emailVerificationToken", "googleId", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
           include: [
             [
               sequelize.fn(
@@ -231,7 +231,7 @@ export const getMessagesBetweenUsers = async (userId1: string, userId2: string) 
           as: "Sender",
           where: { accountType: "personal" },
           attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
+            exclude: ["passwordHash", "emailVerificationToken", "googleId", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
             include: [
               [
                 sequelize.fn(
@@ -262,7 +262,7 @@ export const getMessagesBetweenUsers = async (userId1: string, userId2: string) 
           as: "Receiver",
           where: { accountType: "personal" },
           attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
+            exclude: ["passwordHash", "emailVerificationToken", "googleId", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
             include: [
               [
                 sequelize.fn(
@@ -370,41 +370,28 @@ export const deleteMessage = async (messageId: string, userId: string) => {
 };
 
 export const deleteConversation = async (userId: string, otherUserId: string) => {
-  const transaction = await sequelize.transaction();
   try {
-    const messages = await Message.findAll(
-      {
+    await sequelize.transaction(async (transaction) => {
+      const messages = await Message.findAll({
         where: {
           [Op.or]: [
             { senderId: userId, receiverId: otherUserId },
             { senderId: otherUserId, receiverId: userId },
           ],
-          [Op.not]: {
-            deletedFor: {
-              [Op.contains]: [userId],
-            },
-          },
+          [Op.not]: { deletedFor: { [Op.contains]: [userId] } },
         },
-        //transaction,
-      }
-    );
+        attributes: ["messageId", "deletedFor"],
+        order: [["messageId", "ASC"]],
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
 
-    messages.forEach(async m => {
-      const message = await Message.findByPk(m.messageId);
-      if (message) {
-        await message.update({ deletedFor: [...message.deletedFor, userId] });
-        //message.deletedFor = [...message.deletedFor, userId];
-      //await message.save({ transaction });
-      //await transaction.commit();
+      for (const message of messages) {
+        await message.update({ deletedFor: [...message.deletedFor, userId] }, { transaction });
       }
-      
-      
     });
-
-    //await transaction.commit();
     return { message: "Conversation deleted successfully" };
   } catch (error) {
-    await transaction.rollback();
     throw badRequest(error);
   }
 };

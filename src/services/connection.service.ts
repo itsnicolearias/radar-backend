@@ -110,7 +110,7 @@ export const getConnectionsByUserId = async (userId: string) => {
           as: "Sender",
           where: { accountType: "personal" },
           attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
+            exclude: ["passwordHash", "emailVerificationToken", "googleId", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
             include: [
               [
                 sequelize.literal(`
@@ -145,7 +145,7 @@ export const getConnectionsByUserId = async (userId: string) => {
           as: "Receiver",
           where: { accountType: "personal" },
           attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
+            exclude: ["passwordHash", "emailVerificationToken", "googleId", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
             include: [
               [
                 sequelize.fn(
@@ -198,7 +198,7 @@ export const getPendingConnections = async (userId: string) => {
           as: "Sender",
           where: { accountType: "personal" },
           attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
+            exclude: ["passwordHash", "emailVerificationToken", "googleId", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
             include: [
               [
                 sequelize.fn(
@@ -230,7 +230,7 @@ export const getPendingConnections = async (userId: string) => {
           as: "Receiver",
           where: { accountType: "personal" },
           attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
+            exclude: ["passwordHash", "emailVerificationToken", "googleId", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
             include: [
               [
                 sequelize.fn(
@@ -283,7 +283,7 @@ export const getMyPendingConnections = async (userId: string) => {
           as: "Sender",
           where: { accountType: "personal" },
           attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
+            exclude: ["passwordHash", "emailVerificationToken", "googleId", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
           }, 
           include: [
             {
@@ -298,7 +298,7 @@ export const getMyPendingConnections = async (userId: string) => {
           as: "Receiver",
           where: { accountType: "personal" },
           attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
+            exclude: ["passwordHash", "emailVerificationToken", "googleId", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
             include: [
               [
                 sequelize.fn(

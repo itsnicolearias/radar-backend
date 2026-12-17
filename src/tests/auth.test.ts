@@ -1,14 +1,14 @@
 import request from 'supertest';
 import app from '../app';
-import { beforeAll, afterAll, afterEach } from './setup';
+import * as setup from './setup';
 import User from '../models/user.model';
 
 describe.skip('Auth Endpoints', () => {
-  beforeAll();
+  beforeAll(setup.beforeAll);
 
-  afterAll();
+  afterAll(setup.afterAll);
 
-  afterEach();
+  afterEach(setup.afterEach);
 
   describe('POST /api/auth/register', () => {
     it('should register a new user successfully', async () => {

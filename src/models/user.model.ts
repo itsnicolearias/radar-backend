@@ -17,6 +17,7 @@ class User extends Model<UserAttributes, UserCreationAttributes> implements User
   declare username: string | null
   declare radarInvitePending: boolean
   declare accountType: UserAttributes["accountType"]
+  declare googleId: string | null
   public passwordHash!: string | null
   public birthDate!: Date | null
   public displayName!: string | null
@@ -48,6 +49,13 @@ class User extends Model<UserAttributes, UserCreationAttributes> implements User
   public getReceivedMessages!: HasManyGetAssociationsMixin<Message>
   public SentMessages?: Message[]
   public ReceivedMessages?: Message[]
+
+  // Created and unscoped instances can still contain the provider identifier.
+  public override toJSON() {
+    const values = super.toJSON<UserAttributes>()
+    delete values.googleId
+    return values
+  }
 
   public static associate(models: ModelsMap) {
     User.hasMany(models.Event, {
@@ -109,6 +117,12 @@ User.init(
       defaultValue: "personal",
       validate: { isIn: [[...ACCOUNT_TYPES]] },
       field: "account_type",
+    },
+    googleId: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+      unique: true,
+      field: "google_id",
     },
     passwordHash: {
       type: DataTypes.STRING(255),
@@ -176,7 +190,10 @@ User.init(
     tableName: "users",
     timestamps: true,
     underscored: true,
-    scopes: { personal: { where: { accountType: "personal" } } },
+    defaultScope: { attributes: { exclude: ["googleId"] } },
+    scopes: {
+      personal: { where: { accountType: "personal" }, attributes: { exclude: ["googleId"] } },
+    },
   }
 )
 

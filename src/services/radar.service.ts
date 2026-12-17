@@ -36,7 +36,7 @@ export const getNearbyUsers = async (
       attributes: ["photoUrl", "bio", "age", "interests", "province", "showAge", "showLocation"],
     }],
     attributes: {
-      exclude: ["passwordHash", "emailVerificationToken", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
+      exclude: ["passwordHash", "emailVerificationToken", "googleId", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
       include: [[sequelize.fn("ST_Distance", origin, position), "distance"]],
     },
     order: [[sequelize.col("distance"), "ASC"], ["userId", "ASC"]],
