@@ -1,4 +1,8 @@
 import type { Request, Response, NextFunction } from 'express';
+import type { AuthRequest } from "../middlewares/auth.middleware"
+import { googleAuthSchema, linkGoogleSchema } from "../schemas/auth.schema"
+import { unauthorized, validationError } from "../utils/errors"
+import * as googleAuth from "../services/google-auth.service"
 import * as authService from '../services/auth.service';
 import type {
   RegisterUserInput,
@@ -66,6 +70,29 @@ export const verifyEmail = async (req: Request, res: Response, next: NextFunctio
 
     return res.redirect(`${config.clientUrl}/${lang}/verified`)
 
+  } catch (error) {
+    next(error)
+  }
+}
+
+export async function google(req: Request, res: Response, next: NextFunction) {
+  try {
+    const input = googleAuthSchema.safeParse(req.body)
+    if (!input.success) throw validationError("Invalid Google authentication request")
+    const data = await googleAuth.authenticateGoogle(input.data)
+    res.status(data.isNewUser ? 201 : 200).json({ success: true, data })
+  } catch (error) {
+    next(error)
+  }
+}
+
+export async function linkGoogle(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    if (!req.user) throw unauthorized()
+    const input = linkGoogleSchema.safeParse(req.body)
+    if (!input.success) throw validationError("Invalid Google linking request")
+    await googleAuth.linkGoogle(req.user.userId, input.data)
+    res.status(200).json({ success: true, data: { linked: true } })
   } catch (error) {
     next(error)
   }

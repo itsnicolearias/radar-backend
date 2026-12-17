@@ -77,6 +77,7 @@ app.use((error: unknown, req: Request, res: Response, _next: NextFunction) => {
   res.status(boomError.output.statusCode).json({
     success: false,
     message: boomError.message,
+    ...(typeof boomError.output.payload.code === "string" && { code: boomError.output.payload.code }),
     ...(process.env.NODE_ENV === "development" && { stack: error instanceof Error ? error.stack : null }),
   })
 })

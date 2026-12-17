@@ -1,3 +1,4 @@
+import type { Model, ModelStatic } from "sequelize"
 import { badRequest } from "@hapi/boom";
 import { sequelize } from "../models"
 
@@ -20,8 +21,9 @@ export const afterAll = async () => {
 
 export const afterEach = async () => {
   try {
-    const models = Object.values(sequelize.models)
-    for (const model of models) {
+    const models = sequelize.modelManager.getModelsTopoSortedByForeignKey()
+    if (!models) throw new Error("Circular dependencies in test models")
+    for (const model of models as ModelStatic<Model>[]) {
       await model.destroy({ where: {}, force: true })
     }
   } catch (error) {

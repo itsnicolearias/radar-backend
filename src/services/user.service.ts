@@ -12,7 +12,7 @@ import type {
 export const getUserById = async (userId: string): Promise<IUserResponse> => {
   const user = await User.scope("personal").findByPk(userId, {
     include: [{ model: Profile, as: "Profile" }],
-    attributes: { exclude: ["passwordHash", "emailVerificationToken"] },
+    attributes: { exclude: ["passwordHash", "emailVerificationToken", "googleId"] },
   });
 
   if (!user) throw notFound("User not found");
