@@ -67,7 +67,7 @@ app.use((error: unknown, req: Request, res: Response, _next: NextFunction) => {
     422: "VALIDATION_ERROR",
     429: "RATE_LIMIT",
   }
-  const code = boomError.data?.code ?? fallback[boomError.output.statusCode] ?? "INTERNAL_ERROR"
+  const code = boomError.output.payload.code ?? boomError.data?.code ?? fallback[boomError.output.statusCode] ?? "INTERNAL_ERROR"
 
   logger.error("Error occurred", {
     path: req.route?.path,

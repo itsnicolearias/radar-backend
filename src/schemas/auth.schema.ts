@@ -23,3 +23,22 @@ export type LoginUserInput = z.infer<typeof loginUserSchema>;
 export type ResendVerificationEmailInput = z.infer<
   typeof resendVerificationEmailSchema
 >;
+
+const idToken = z.string().min(1).max(8192);
+export const googleName = z.string().trim().min(1).max(100).regex(/^\P{Cc}+$/u);
+
+export const googleAuthSchema = z.strictObject({
+  idToken,
+  acceptedTerms: z.boolean().optional(),
+  firstName: googleName.optional(),
+  lastName: googleName.optional(),
+  language: languageSchema.optional(),
+});
+
+export const linkGoogleSchema = z.strictObject({
+  idToken,
+  password: z.string().min(1).max(1024),
+});
+
+export type GoogleAuthInput = z.infer<typeof googleAuthSchema>;
+export type LinkGoogleInput = z.infer<typeof linkGoogleSchema>;

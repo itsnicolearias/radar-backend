@@ -24,6 +24,8 @@ export const config = {
   dbUrl: process.env.DATABASE_URL || "",
   dbTestUrl: process.env.DATABASE_TEST_URL || "",
 
+  googleClientId: process.env.GOOGLE_CLIENT_ID?.trim() || "",
+
   // JWT
   jwtSecret: process.env.JWT_SECRET || "",
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || "7d",

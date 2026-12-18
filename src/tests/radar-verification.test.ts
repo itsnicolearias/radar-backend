@@ -29,6 +29,7 @@ async function createUser(isVerified: boolean) {
     lastName: "Test",
     email: `${randomUUID()}@example.org`,
     passwordHash: "unused",
+    googleId: randomUUID(),
     isVerified,
   });
   await Profile.create({ userId: user.userId });
@@ -82,6 +83,7 @@ it.each([
   await request(app).get(radar).query(origin).expect(401);
   for (const [viewer, target] of [[sender, receiver], [receiver, sender]]) {
     const discovery = await nearby(viewer);
+    expect(discovery.text).not.toMatch(/google_?id/i);
     expect(discovery.body.data.users.map((user: User) => user.userId)).toEqual([target.userId]);
     expect(discovery.body.data.users[0]).not.toHaveProperty("isVerified");
 
@@ -100,6 +102,7 @@ it.each([
     await request(app).post("/api/messages").set("Authorization", auth(viewer))
       .send({ receiverId: target.userId, content: "Respuesta", signalId: signal.body.signalId }).expect(201);
     const history = await request(app).get(`/api/messages/${viewer.userId}`).set("Authorization", auth(target)).expect(200);
+    expect(history.text).not.toMatch(/google_?id/i);
     expect(history.body.data).toEqual(expect.arrayContaining([
       expect.objectContaining({ senderId: viewer.userId, receiverId: target.userId, signalId: signal.body.signalId }),
     ]));
@@ -109,10 +112,12 @@ it.each([
     .send({ receiverId: receiver.userId }).expect(201);
   const { connectionId } = connection.body.data;
   const pending = await request(app).get("/api/connections/pendings").set("Authorization", auth(receiver)).expect(200);
+  expect(pending.text).not.toMatch(/google_?id/i);
   expect(pending.body.data).toEqual([expect.objectContaining({ connectionId })]);
   await request(app).patch(`/api/connections/${connectionId}`).set("Authorization", auth(receiver))
     .send({ status: "accepted" }).expect(200);
   const accepted = await request(app).get("/api/connections/accepted").set("Authorization", auth(sender)).expect(200);
+  expect(accepted.text).not.toMatch(/google_?id/i);
   expect(accepted.body.data).toEqual([expect.objectContaining({ connectionId, status: "accepted" })]);
 
   expect((await sender.reload()).isVerified).toBe(senderVerified);

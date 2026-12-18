@@ -56,6 +56,7 @@ export interface UserAttributes {
   radarInvitePending?: boolean;
   accountType: AccountType;
   passwordHash: string | null;
+  googleId?: string | null;
   displayName?: string | null;
   birthDate?: Date | null;
   isVerified: boolean;
