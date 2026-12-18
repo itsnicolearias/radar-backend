@@ -1,7 +1,8 @@
 import { Op, QueryTypes, type Transaction } from "sequelize"
 import boom from "@hapi/boom"
-import { Signal, User, Profile, sequelize, Subscription, SubscriptionPlan } from "../models"
+import { Signal, User, Profile, sequelize } from "../models"
 import { discoveryParams, radarAccounts, radarNeighbors } from "./radar-presence.service"
+import { getActivePlan, signalLimit } from "./subscription-access.service"
 import { getMaxSearchRadius } from "./subscription-radius.service"
 import { invalidateRadar } from "../config/realtime"
 import type { OpenSignalInput } from "../schemas/signal.schema"
@@ -55,25 +56,12 @@ class SignalService {
         transaction,
       })
       if (!observer) throw boom.forbidden("Radar visibility and location required")
-      const now = new Date()
-      const subscription = await Subscription.findOne({
-        where: { userId: senderId, status: "active", startDate: { [Op.lte]: now }, endDate: { [Op.gt]: now } },
-        include: [{ model: SubscriptionPlan, as: "Plan", attributes: ["name"], where: { isActive: true } }],
-        order: [
-          ["startDate", "DESC"],
-          ["subscriptionId", "ASC"],
-        ],
-        transaction,
-      })
-      if (!subscription) throw boom.forbidden("No active subscription found")
-      if (
-        subscription.Plan.name === "Free" &&
-        (await Signal.count({
-          where: { senderId, createdAt: activeSince() },
-          transaction,
-        }))
-      )
-        throw boom.tooManyRequests("Free plan users can only send 1 signal every 24 hours")
+      // Recheck after waiting for the sender lock, including for non-HTTP callers.
+      const limit = signalLimit(await getActivePlan(senderId, transaction))
+      if (limit !== null) {
+        const used = await Signal.count({ where: { senderId, createdAt: activeSince() }, transaction })
+        if (used >= limit) throw boom.tooManyRequests("Signal limit reached for the last 24 hours")
+      }
       const signal = await Signal.create({ senderId, note }, { transaction })
       transaction.afterCommit(invalidateRadar)
       return serializeSignal(signal, true)

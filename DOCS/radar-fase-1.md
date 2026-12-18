@@ -26,6 +26,19 @@ El listado y la ficha usan `interestCount` e `isInterested` (este último con se
 6. `POST /messages` y `send-message` aceptan `{receiverId,signalId,content}`. Solo puede recibir la respuesta quien publicó la señal vigente y está en el radio autorizado. Se admiten diez respuestas por minuto por remitente. Una solicitud pendiente no impide responder. Un registro de conexión con estado blocked impide citar. El producto actual no expone un flujo para crear bloqueos. El chat normal sigue sin requerir amistad. Usar `new-message` y su `Signal` para la cita. Se dejó de emitir el segundo aviso `signal:reply`.
 7. `POST /auth/forgot-password` acepta `{email}`. Configurá `CLIENT_URL` con el origen HTTPS de Next. El correo localizado abre `/{es|en}/reset-password#token=…`. Extraer el fragmento y retirarlo del historial. Solo `POST /auth/reset-password` con `{token,newPassword}` consume el token. Mínimo seis caracteres. La solicitud más reciente reemplaza la anterior. El enlace dura 30 minutos. El error RESET_INVALID permite pedir otro. Se admiten cinco solicitudes por email y treinta operaciones por origen en 15 minutos por proceso. Al cambiar la contraseña se invalidan todos los JWT previos y se desconectan los sockets de esa cuenta. La ubicación y la visibilidad permanecen intactas.
 
+## Permisos de suscripción
+
+Usá `checkPlanLimits` de `src/middlewares/plan.middleware.ts` después de `authenticate`. Las reglas de `src/services/subscription-access.service.ts` consultan `SubscriptionPlan.features` de la suscripción activa vigente. Ante coincidencias se elige la de inicio más reciente y se desempata por ID. El middleware rechaza el acceso con 403 antes del controlador. Los servicios vuelven a comprobar los permisos dentro de la transacción y controlan los cupos bajo bloqueo.
+
+| Regla | Configuración y uso |
+| --- | --- |
+| `signal` | `POST /signals/send` requiere suscripción vigente. `signalLimit` es un entero positivo por ventana móvil de 24 horas. Al agotar el cupo se devuelve 429. Free permite 1 y Radar Plus usa `null` para envíos ilimitados. Si falta la clave se aplica 1. Cero y valores inválidos deshabilitan el envío. |
+| `createEvent` | `POST /events` para eventos ordinarios se bloquea con `canCreateEvents: false`. Se mantiene el acceso histórico de cuentas sin suscripción. El límite de un plan de encuentro activo por cuenta gratuita se verifica por separado. |
+| `advancedFilters` | Disponible para futuras rutas que exijan `advancedFilters: true`. Los filtros actuales siguen disponibles. |
+| `extendedRadius` | Disponible para futuras rutas que exijan `filterRangeKm` mayor que 10. Las consultas actuales siguen validando el radio solicitado contra el máximo autorizado. |
+
+Para agregar otro permiso, definí su validación en `planPermissions`, cubrí la configuración ausente y usá `checkPlanLimits` con la nueva clave en la ruta. Si existe un cupo, validá el consumo junto con la escritura en el servicio.
+
 ## Entorno de integración descartable
 
 Usá Node 20 como en CI, PostgreSQL 17 con PostGIS habilitado y Mailpit, sin salida de correo real. Prepará una base exclusiva para el piloto y otra para Jest. Configurá las variables de `.env.example` en el entorno. Para `NODE_ENV=test` se usa `DATABASE_TEST_URL`. Definí `JWT_SECRET`, `ENCRYPTION_KEY`, `PORT`, `URL`, `CLIENT_URL`, `REDIS_URL` y las variables `EMAIL_*` del transporte local. Mantené desactivados ambos programadores. En una base nueva, ejecutar una vez los seeders que crean las suscripciones y la cuenta institucional.
@@ -94,6 +107,6 @@ You can browse activities without an account and choose a city without GPS. If y
 | Radar | 27 posiciones ordenadas. Separación lógica 10/10/7 sin repetir, señal sobre su autor y sectores cardinales. Falta comprobar composición visual y dispositivos con B. |
 | Importación | Simulación sin red con dos procesos para los turnos de lunes y jueves. Lotes de prueba en PostgreSQL, bloqueo concurrente, deduplicación, edición manual, fuente caída, revisión y publicación autorizada. El cron productivo permanece apagado. |
 | Migraciones | Base local vacía con PostGIS y carga de datos sintéticos. Reversión y reaplicación de la migración de descubrimiento con cuentas visibles e invisibles y una medición temporal diferente. |
-| Regresión | Node 24 local, npm ci, compilación, 164 pruebas en 16 suites, validador OpenAPI y lint sin errores. Persisten 11 advertencias de tipado y enumeraciones. |
+| Regresión | Node 24 local, npm ci, compilación, 168 pruebas en 17 suites, validador OpenAPI y lint sin errores. Persisten 11 advertencias de tipado y enumeraciones. |
 
 Queda pendiente validar el contrato actualizado con Next, Expo y la landing, incluidos permisos nativos y dispositivos físicos. La simulación local no acredita una ejecución programada de GitHub Actions.

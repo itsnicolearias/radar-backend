@@ -31,7 +31,7 @@ export const beforeAll = async () => {
     name: "Free",
     price: 0,
     isActive: true,
-    features: { filterRangeKm: 10, canCreateEvents: true },
+    features: { signalLimit: 1, filterRangeKm: 10, canCreateEvents: true },
   })
 }
 

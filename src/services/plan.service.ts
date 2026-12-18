@@ -1,6 +1,7 @@
 import { QueryTypes, Transaction, Op } from "sequelize"
 import Boom from "@hapi/boom"
-import { Event, sequelize, Subscription, SubscriptionPlan, User } from "../models"
+import { assertEventCreation, getActivePlan } from "./subscription-access.service"
+import { Event, sequelize, User } from "../models"
 import { conflict, forbidden, notFound, validationError } from "../utils/errors"
 import { invalidateEvents } from "../config/realtime"
 
@@ -9,21 +10,10 @@ const closed = () => conflict("Plan is closed", "PLAN_CLOSED")
 export async function checkCreation(userId: string, plan: boolean, transaction: Transaction) {
   // All plan creations for this account serialize even when it has no events yet.
   if (plan) await User.findByPk(userId, { attributes: ["userId"], transaction, lock: transaction.LOCK.UPDATE })
-  const now = new Date()
-  const subscription = await Subscription.findOne({
-    where: { userId, status: "active", startDate: { [Op.lte]: now }, endDate: { [Op.gt]: now } },
-    include: [{ model: SubscriptionPlan, as: "Plan", where: { isActive: true } }],
-    order: [
-      ["startDate", "DESC"],
-      ["subscriptionId", "ASC"],
-    ],
-    transaction,
-  })
-  if (!plan) {
-    if (subscription?.Plan.features?.canCreateEvents === false) throw forbidden("Event creation unavailable")
-    return
-  }
-  if (!subscription || subscription.Plan.price <= 0 || subscription.Plan.name === "Free") {
+  const subscriptionPlan = await getActivePlan(userId, transaction)
+  if (!plan) return assertEventCreation(subscriptionPlan)
+  if (!subscriptionPlan || subscriptionPlan.price <= 0 || subscriptionPlan.name === "Free") {
+    const now = new Date()
     const active = await Event.count({
       where: { userId, eventType: "plan", publicationStatus: "published", endDate: { [Op.gt]: now } },
       transaction,

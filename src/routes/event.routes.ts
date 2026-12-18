@@ -4,6 +4,7 @@ import { eventIdSchema } from "../schemas/event.schema"
 import { badRequest } from "../utils/errors"
 import { geocodedEventRateLimit } from "../middlewares/place-rate-limit.middleware"
 import { authenticate } from "../middlewares/auth.middleware"
+import { checkPlanLimits } from "../middlewares/plan.middleware"
 import { receiveEventCover } from "../middlewares/profile-image-upload.middleware"
 
 import { cancelPlan, planAccess, reportEvent, reviewReports } from "../services/plan.service"
@@ -104,6 +105,8 @@ router.param("eventId", (_req, _res, next, eventId) => {
  *           application/json:
  *             schema:
  *               $ref: '#/components/schemas/Event'
+ *       403:
+ *         description: Ordinary event creation is disabled for this subscription.
  *       409:
  *         $ref: '#/components/responses/PlanConflict'
  *       422:
@@ -197,7 +200,16 @@ router.param("eventId", (_req, _res, next, eventId) => {
  *       403:
  *         description: The radius exceeds the subscription plan limit.
  */
-router.post("/", authenticate, receiveEventCover, geocodedEventRateLimit, eventController.create)
+const requireEventCreation = checkPlanLimits("createEvent")
+router.post(
+  "/",
+  authenticate,
+  receiveEventCover,
+  // Meetup plans have their own quota, independent of ordinary event creation.
+  (req, res, next) => (req.body?.eventType === "plan" ? next() : requireEventCreation(req, res, next)),
+  geocodedEventRateLimit,
+  eventController.create
+)
 router.get("/", optional, eventController.findAll)
 
 /**

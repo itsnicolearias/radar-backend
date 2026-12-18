@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import SignalController from '../controllers/signal.controller';
 import { authenticate } from '../middlewares/auth.middleware';
+import { checkPlanLimits } from '../middlewares/plan.middleware';
 import { validate } from '../middlewares/validation.middleware';
 import { sendSignalSchema } from '../schemas/signal.schema';
 
@@ -32,14 +33,15 @@ const router = Router();
  *       401:
  *         description: Unauthorized
  *       403:
- *         description: Forbidden
+ *         description: Radar unavailable, inactive subscription or signal sending disabled
  *       429:
- *         description: Too many requests
+ *         description: The rolling 24-hour signal quota has been reached
  */
 router.post(
   '/send',
   authenticate,
   validate(sendSignalSchema),
+  checkPlanLimits('signal'),
   SignalController.sendSignal
 );
 
