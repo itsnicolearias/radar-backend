@@ -1,12 +1,10 @@
 import request from 'supertest';
 import app from '../app';
 import { beforeAll as setupBeforeAll, afterAll as setupAfterAll, afterEach as setupAfterEach } from './setup';
-import { SubscriptionPlan } from '../models';
 import Connection from '../models/connection.model';
 import { _ConnectionStatus } from '../interfaces/connection.interface';
 
-jest.mock('../services/email.service', () => ({ sendVerificationEmail: jest.fn() }));
-
+jest.mock("../config/email",()=>({sendEmail:jest.fn().mockResolvedValue(undefined)}));
 describe('Message Soft Delete', () => {
   let user1: any;
   let user2: any;
@@ -22,7 +20,6 @@ describe('Message Soft Delete', () => {
   });
 
   beforeEach(async () => {
-    await SubscriptionPlan.create({ name: 'Free', price: 0, features: {}, isActive: true });
     // Create users
     const res1 = await request(app).post('/api/auth/register').send({
       firstName: 'User',

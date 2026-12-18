@@ -4,6 +4,5 @@ export interface ISignalResponse {
   note: string | null;
   viewCount?: number;
   createdAt: Date;
-  updatedAt: Date;
-  distance?: number;
+  expiresAt?: Date;
 }

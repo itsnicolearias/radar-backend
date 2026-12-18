@@ -1,8 +1,13 @@
 import request from "supertest"
 import app from "../app"
-import "../tests/setup"
+import * as setup from "./setup"
 
-describe.skip("Connection Endpoints", () => {
+jest.mock("../config/email", () => ({ sendEmail: jest.fn().mockResolvedValue(undefined) }))
+
+describe("Connection Endpoints", () => {
+  beforeAll(setup.beforeAll)
+  afterAll(setup.afterAll)
+  afterEach(setup.afterEach)
   let user1Token: string
   let user1Id: string
   let user2Token: string
@@ -61,7 +66,7 @@ describe.skip("Connection Endpoints", () => {
     })
   })
 
-  describe("PUT /api/connections/:connectionId", () => {
+  describe("PATCH /api/connections/:connectionId", () => {
     let connectionId: string
 
     beforeEach(async () => {
@@ -83,7 +88,7 @@ describe.skip("Connection Endpoints", () => {
       }
 
       const response = await request(app)
-        .put(`/api/connections/${connectionId}`)
+        .patch(`/api/connections/${connectionId}`)
         .set("Authorization", `Bearer ${user2Token}`)
         .send(updateData)
         .expect(200)
@@ -98,7 +103,7 @@ describe.skip("Connection Endpoints", () => {
       }
 
       const response = await request(app)
-        .put(`/api/connections/${connectionId}`)
+        .patch(`/api/connections/${connectionId}`)
         .set("Authorization", `Bearer ${user2Token}`)
         .send(updateData)
         .expect(200)

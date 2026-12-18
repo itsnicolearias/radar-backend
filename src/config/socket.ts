@@ -3,21 +3,20 @@ import { Server as SocketIOServer } from "socket.io"
 import type { Server as HTTPServer } from "http"
 import { verifyPersonalToken } from "../middlewares/auth.middleware"
 import { toggleVisibility, updateUserLocation } from "../services/user.service"
-import { watchRadar, unwatchRadar } from "../services/radar-presence.service"
 import { assertSearchRadius } from "../services/subscription-radius.service"
 import { geoQuerySchema } from "../schemas/geo.schema"
 import { toggleVisibilitySchema, updateLocationSchema } from "../schemas/user.schema"
 import logger from "../utils/logger"
 import { getNearbyAll } from "../services/radar.service"
+import { registerRealtime } from "./realtime"
 import { config } from "./config"
 import { sendMessageSchema } from "../schemas/message.schema"
 import { sendMessage } from "../services/message.service"
 import type { IMessageResponse } from "../interfaces/message.interface"
 import { handleError, validationError } from "../utils/errors"
 
-type MessageAcknowledgement = (_result:
-  | { success: true; data: IMessageResponse }
-  | { success: false; statusCode: number; message: string }
+type MessageAcknowledgement = (
+  _result: { success: true; data: IMessageResponse } | { success: false; statusCode: number; message: string }
 ) => void
 
 export interface SocketUser {
@@ -46,6 +45,8 @@ export const initializeSocket = (httpServer: HTTPServer): SocketIOServer => {
     },
   })
 
+  registerRealtime(io)
+  setSocketIo(io)
   io.use(async (socket: any, next) => {
     try {
       const token = socket.handshake.auth.token
@@ -70,51 +71,68 @@ export const initializeSocket = (httpServer: HTTPServer): SocketIOServer => {
 
     socket.join(`user:${userId}`)
 
-    let watchRevision = 0;
+    const sessionId = socket.user.sessionId ?? "legacy"
+    socket.join(`session:${userId}:${sessionId}`)
+    socket.use(async (_packet: unknown, next: (_error?: Error) => void) => {
+      try {
+        await verifyPersonalToken(socket.handshake.auth.token)
+        next()
+      } catch {
+        socket.disconnect(true)
+      }
+    })
+    let locationWrite = Promise.resolve()
+    let watchRevision = 0
     socket.on("radar:watch", async (payload: unknown, acknowledge?: (_success: boolean) => void) => {
       const respond = (ok: boolean) => {
-        if (typeof acknowledge === "function") acknowledge(ok);
-      };
-      const revision = ++watchRevision;
-      unwatchRadar(socket.id);
-      const { success, data: position } = geoQuerySchema.safeParse(payload);
-      if (!success) return respond(false);
-      try {
-        await assertSearchRadius(position.radius, userId);
-        if (!socket.connected || revision !== watchRevision) return respond(false);
-        watchRadar(socket.id, { userId, position, send: (event, data) => socket.emit(event, data) });
-        respond(true);
-      } catch (error) {
-        logger.error("Error registering radar watch", error);
-        respond(false);
+        if (typeof acknowledge === "function") acknowledge(ok)
       }
-    });
+      const revision = ++watchRevision
+
+      const { success, data: position } = geoQuerySchema.safeParse(payload)
+      if (!success) return respond(false)
+      try {
+        await assertSearchRadius(position.radius, userId)
+        if (!socket.connected || revision !== watchRevision) return respond(false)
+
+        respond(true)
+      } catch (error) {
+        logger.error("Error registering radar watch", error)
+        respond(false)
+      }
+    })
 
     socket.on("radar:unwatch", () => {
-      watchRevision++;
-      unwatchRadar(socket.id);
-    });
+      watchRevision++
+    })
 
-    socket.on("update-location", async (payload: unknown) => {
-      const { success, data } = updateLocationSchema.safeParse(payload);
-      if (!success) return;
-      try {
-        await updateUserLocation(userId, data);
-      } catch (error) {
-        logger.error("Error updating location", error);
+    socket.on("update-location", (payload: unknown, ack?: (_ok: boolean) => void) => {
+      const { success, data } = updateLocationSchema.safeParse(payload)
+      if (!success) {
+        if (typeof ack === "function") ack(false)
+        return
       }
-    });
+      locationWrite = locationWrite
+        .then(async () => {
+          if (!socket.connected) return
+          await updateUserLocation(userId, data, socket.user.sessionVersion)
+          if (typeof ack === "function") ack(true)
+        })
+        .catch(() => {
+          if (typeof ack === "function") ack(false)
+        })
+    })
 
     socket.on("toggle-visibility", async (payload: unknown) => {
-      const { success, data } = toggleVisibilitySchema.safeParse(payload);
-      if (!success) return;
+      const { success, data } = toggleVisibilitySchema.safeParse(payload)
+      if (!success) return
       try {
-        const visibility = await toggleVisibility(userId, data);
-        socket.emit("visibility-updated", { ...visibility, timestamp: new Date() });
+        const visibility = await toggleVisibility(userId, data, socket.user.sessionVersion)
+        socket.emit("visibility-updated", { ...visibility, timestamp: new Date() })
       } catch (error) {
-        logger.error("Error toggling visibility", error);
+        logger.error("Error toggling visibility", error)
       }
-    });
+    })
 
     socket.on("send-message", async (data: unknown, ack?: MessageAcknowledgement) => {
       try {
@@ -175,49 +193,41 @@ export const initializeSocket = (httpServer: HTTPServer): SocketIOServer => {
     })
 
     socket.on("disconnect", () => {
-      unwatchRadar(socket.id);
       logger.info(`User disconnected: ${userId}`)
-      userSockets.delete(userId)
+      if (userSockets.get(userId) === socket.id) userSockets.delete(userId)
     })
 
     socket.on("nearby:fetch", async ({ lat, lng, radius }: { lat: number; lng: number; radius: number }) => {
       try {
-        const data = await getNearbyAll(userId, { latitude: lat, longitude: lng, radius });
-        socket.emit("nearby:update", data);
-      } catch (error) {
-        logger.error("Error fetching nearby data:", error);
+        const data = await getNearbyAll(userId, { latitude: lat, longitude: lng, radius })
+        socket.emit("nearby:update", data)
+      } catch {
+        logger.error("Error fetching nearby data")
       }
-    });
+    })
   })
 
   return io
 }
 
-let io: SocketIOServer | null = null;
+let io: SocketIOServer | null = null
 
 export const getSocketIo = (): SocketIOServer => {
   if (!io) {
-    throw new Error('Socket.IO has not been initialized.');
+    throw new Error("Socket.IO has not been initialized.")
   }
-  return io;
-};
+  return io
+}
 
 export const setSocketIo = (newIo: SocketIOServer): void => {
-  io = newIo;
-};
+  io = newIo
+}
 
 export const emitNewMessage = (message: IMessageResponse, socketServer = io): void => {
   socketServer?.to(`user:${message.receiverId}`).emit("new-message", {
     ...message,
     timestamp: message.createdAt,
   })
-  if (message.Signal) {
-    socketServer?.to(`user:${message.Signal.senderId}`).emit("signal:reply", {
-      fromUser: message.senderId,
-      messagePreview: message.content,
-      signalId: message.Signal.signalId,
-    })
-  }
 }
 
-export default { initializeSocket, getSocketIo, setSocketIo };
+export default { initializeSocket, getSocketIo, setSocketIo }

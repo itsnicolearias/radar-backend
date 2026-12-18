@@ -24,10 +24,11 @@ export function emailMatches(email: string) {
   return where(fn("lower", col("User.email")), email.toLowerCase())
 }
 
-type Registration = Pick<RegisterUserInput, "firstName" | "lastName" | "email" | "language"> & (
-  | { passwordHash: string; googleId?: never; isVerified: false }
-  | { googleId: string; passwordHash: null; isVerified: boolean }
-)
+type Registration = Pick<RegisterUserInput, "firstName" | "lastName" | "email" | "language"> &
+  (
+    | { passwordHash: string; googleId?: never; isVerified: false }
+    | { googleId: string; passwordHash: null; isVerified: boolean }
+  )
 
 async function sendVerification(user: User, token: string) {
   await sendVerificationEmail({
@@ -44,31 +45,41 @@ export async function createPersonalAccount(data: Registration) {
     const freePlan = await SubscriptionPlan.findOne({ where: { name: "Free" }, transaction })
     if (!freePlan) throw badRequest("Free subscription plan not found. Please seed the database.")
 
-    const createdUser = await User.create({
-      firstName: data.firstName,
-      lastName: data.lastName,
-      email: data.email.toLowerCase(),
-      passwordHash: data.passwordHash,
-      googleId: data.googleId,
-      emailVerificationToken: verificationToken && crypto.createHash("sha256").update(verificationToken).digest("hex"),
-      isVerified: data.isVerified,
-      invisibleMode: false,
-      isVisible: false,
-      radarInvitePending: true,
-    }, { transaction })
+    const createdUser = await User.create(
+      {
+        firstName: data.firstName,
+        lastName: data.lastName,
+        email: data.email.toLowerCase(),
+        passwordHash: data.passwordHash,
+        googleId: data.googleId,
+        emailVerificationToken:
+          verificationToken && crypto.createHash("sha256").update(verificationToken).digest("hex"),
+        isVerified: data.isVerified,
+        invisibleMode: false,
+        isVisible: false,
+        radarInvitePending: true,
+      },
+      { transaction }
+    )
 
-    await Profile.create({
-      userId: createdUser.userId,
-      language: data.language || DEFAULT_LANGUAGE,
-    }, { transaction })
+    await Profile.create(
+      {
+        userId: createdUser.userId,
+        language: data.language || DEFAULT_LANGUAGE,
+      },
+      { transaction }
+    )
 
-    await Subscription.create({
-      userId: createdUser.userId,
-      planId: freePlan.subscriptionPlanId,
-      status: "active",
-      startDate: new Date(),
-      endDate: new Date("9999-12-31"),
-    }, { transaction })
+    await Subscription.create(
+      {
+        userId: createdUser.userId,
+        planId: freePlan.subscriptionPlanId,
+        status: "active",
+        startDate: new Date(),
+        endDate: new Date("9999-12-31"),
+      },
+      { transaction }
+    )
 
     return createdUser
   })
@@ -79,7 +90,13 @@ export async function createPersonalAccount(data: Registration) {
 
 export function authResponse(user: User): AuthResponse {
   return {
-    token: generateToken({ userId: user.userId, email: user.email, firstName: user.firstName }),
+    token: generateToken({
+      sessionId: crypto.randomUUID(),
+      sessionVersion: user.sessionVersion,
+      userId: user.userId,
+      email: user.email,
+      firstName: user.firstName,
+    }),
     user: {
       userId: user.userId,
       firstName: user.firstName,
@@ -88,11 +105,12 @@ export function authResponse(user: User): AuthResponse {
       isVerified: user.isVerified,
       displayName: user.displayName,
       username: user.username,
+      onboardingCompletedAt: user.onboardingCompletedAt,
+      invisibleMode: user.invisibleMode,
+      isVisible: radarPresence(user).visible,
       radarInvitePending: user.radarInvitePending,
       birthDate: user.birthDate,
       ...(user.Profile && {
-        lastLatitude: user.lastLatitude,
-        lastLongitude: user.lastLongitude,
         Profile: user.Profile,
       }),
     },
@@ -101,14 +119,20 @@ export function authResponse(user: User): AuthResponse {
 
 export const registerUser = async (data: RegisterUserInput): Promise<AuthResponse> => {
   try {
-    if (data.email.trim().toLowerCase() === RADAR_EVENT_OWNER_EMAIL ||
-        await User.findOne({ where: emailMatches(data.email), attributes: ["userId"] })) {
+    if (
+      data.email.trim().toLowerCase() === RADAR_EVENT_OWNER_EMAIL ||
+      (await User.findOne({ where: emailMatches(data.email), attributes: ["userId"] }))
+    ) {
       throw conflict("Email already registered")
     }
     const passwordHash = await bcrypt.hash(data.password, 10)
     const user = await createPersonalAccount({
-      firstName: data.firstName, lastName: data.lastName, email: data.email, language: data.language,
-      passwordHash, isVerified: false,
+      firstName: data.firstName,
+      lastName: data.lastName,
+      email: data.email,
+      language: data.language,
+      passwordHash,
+      isVerified: false,
     })
     return authResponse(user)
   } catch (error) {
@@ -119,32 +143,29 @@ export const registerUser = async (data: RegisterUserInput): Promise<AuthRespons
 
 export const resendVerificationEmail = async (email: string): Promise<IResendVerificationEmailResponse> => {
   try {
-    const user = await User.scope("personal").findOne({ where: emailMatches(email) });
+    const user = await User.scope("personal").findOne({ where: emailMatches(email) })
 
     if (!user) {
-      throw notFound('User not found');
+      throw notFound("User not found")
     }
 
     if (user.isVerified) {
-      throw badRequest('Email already verified');
+      throw badRequest("Email already verified")
     }
 
-    const emailVerificationToken = crypto.randomBytes(32).toString('hex');
-    const hashedToken = crypto
-      .createHash('sha256')
-      .update(emailVerificationToken)
-      .digest('hex');
+    const emailVerificationToken = crypto.randomBytes(32).toString("hex")
+    const hashedToken = crypto.createHash("sha256").update(emailVerificationToken).digest("hex")
 
     await user.update({
       emailVerificationToken: hashedToken,
-    });
+    })
 
     await sendVerification(user, emailVerificationToken)
-    return { message: 'Verification email sent' };
+    return { message: "Verification email sent" }
   } catch (error) {
-    throw badRequest(error);
+    throw badRequest(error)
   }
-};
+}
 
 export const loginUser = async (data: LoginUserInput): Promise<AuthResponse> => {
   try {
@@ -164,15 +185,18 @@ export const loginUser = async (data: LoginUserInput): Promise<AuthResponse> => 
 
     return authResponse(user)
   } catch (error) {
-    throw badRequest(error);
+    throw badRequest(error)
   }
 }
 
 export const verifyEmail = async (token: string): Promise<IVerifyEmailResponse> => {
   try {
-    const hashedToken = crypto.createHash("sha256").update(token).digest("hex");
+    const hashedToken = crypto.createHash("sha256").update(token).digest("hex")
 
-    const user = await User.scope("personal").findOne({ where: { emailVerificationToken: hashedToken }, include: "Profile" })
+    const user = await User.scope("personal").findOne({
+      where: { emailVerificationToken: hashedToken },
+      include: "Profile",
+    })
 
     if (!user || !user.Profile) {
       throw notFound("Invalid or expired verification token")
@@ -189,19 +213,21 @@ export const verifyEmail = async (token: string): Promise<IVerifyEmailResponse> 
           isVerified: user.isVerified,
           displayName: user.displayName,
           username: user.username,
+          onboardingCompletedAt: user.onboardingCompletedAt,
+          invisibleMode: user.invisibleMode,
+          isVisible: radarPresence(user).visible,
           radarInvitePending: user.radarInvitePending,
           birthDate: user.birthDate,
         },
       }
     }
 
-    const previous = radarPresence(user);
+    const previous = radarPresence(user)
     await user.update({
       isVerified: true,
       emailVerificationToken: null,
-      isVisible: Boolean(user.displayName?.trim()) && !user.invisibleMode,
-    });
-    publishRadarPresence(previous, radarPresence(user));
+    })
+    publishRadarPresence(previous, radarPresence(user))
 
     return {
       message: "Email verified successfully",
@@ -213,12 +239,15 @@ export const verifyEmail = async (token: string): Promise<IVerifyEmailResponse> 
         isVerified: user.isVerified,
         displayName: user.displayName,
         username: user.username,
+        onboardingCompletedAt: user.onboardingCompletedAt,
+        invisibleMode: user.invisibleMode,
+        isVisible: radarPresence(user).visible,
         radarInvitePending: user.radarInvitePending,
         birthDate: user.birthDate,
         language: user.Profile.language,
       },
     }
   } catch (error) {
-    throw badRequest(error);
+    throw badRequest(error)
   }
 }

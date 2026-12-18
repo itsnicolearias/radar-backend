@@ -6,6 +6,8 @@ import { unauthorized } from "../utils/errors"
 
 export interface AuthRequest extends Request {
   user?: {
+    sessionId?: string
+    sessionVersion?: number
     userId: string
     email: string
     firstName: string
@@ -22,8 +24,8 @@ export async function verifyPersonalToken(token: string) {
     throw unauthorized("Invalid token")
   }
   if (!tokenUserId.safeParse(decoded?.userId).success) throw unauthorized("Invalid token")
-  const user = await User.scope("personal").findByPk(decoded.userId, { attributes: ["userId"] })
-  if (!user) throw unauthorized("Invalid token")
+  const user = await User.scope("personal").findByPk(decoded.userId, { attributes: ["userId","sessionVersion"] })
+  if (!user || user.sessionVersion !== (decoded.sessionVersion ?? 0)) throw unauthorized("Invalid token")
   return decoded
 }
 

@@ -58,7 +58,7 @@ class ProfileViewService {
             model: User,
             as: 'Viewer',
             where: { accountType: 'personal' },
-            attributes: ['userId', 'firstName', 'lastName', 'displayName'],
+            attributes: ['userId', 'displayName'],
             include: [
               {
                 model: Profile,

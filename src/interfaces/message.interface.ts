@@ -2,6 +2,7 @@ import type { ISignalResponse } from './signal.interface';
 import type { IUserPublicContext } from './user.interface';
 
 export interface IMessageResponse {
+  signalId?:string|null;
   messageId: string;
   senderId: string;
   receiverId: string;

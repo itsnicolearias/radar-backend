@@ -2,9 +2,24 @@ import { Router } from "express"
 import * as userController from "../controllers/user.controller"
 import { authenticate } from "../middlewares/auth.middleware"
 import { validate } from "../middlewares/validation.middleware"
-import { updateLocationSchema, updateUserSchema, toggleVisibilitySchema, userSearchSchema } from "../schemas/user.schema"
+import {
+  updateLocationSchema,
+  updateUserSchema,
+  toggleVisibilitySchema,
+  userSearchSchema,
+} from "../schemas/user.schema"
+
+import type { AuthRequest } from "../middlewares/auth.middleware"
+import { completeOnboarding } from "../services/user.service"
 
 const router = Router()
+// Older clients clear their session on backgrounding. This is not a visibility preference.
+router.delete("/location", authenticate, (_req, res) => res.sendStatus(204))
+router.patch("/onboarding/complete", authenticate, (req: AuthRequest, res, next) => {
+  completeOnboarding(req.user!.userId)
+    .then((data) => res.json({ success: true, data }))
+    .catch(next)
+})
 
 /**
  * @swagger
@@ -25,9 +40,7 @@ const router = Router()
  *                 success:
  *                   type: boolean
  *                 data:
- *                   type: array
- *                   items:
- *                     $ref: '#/components/schemas/User'
+ *                   $ref: '#/components/schemas/User'
  *       401:
  *         description: Unauthorized
  */
@@ -59,7 +72,8 @@ router.patch("/", authenticate, validate(updateUserSchema), userController.updat
  * @swagger
  * /api/users/location:
  *   patch:
- *     summary: Update user location
+ *     summary: Save a private, persistent position from an authorized measurement
+ *     description: Requires a confirmed display name. Ordinary updates require an already visible account. The position does not expire on logout or inactivity.
  *     tags: [Users]
  *     security:
  *       - bearerAuth: []
@@ -75,15 +89,39 @@ router.patch("/", authenticate, validate(updateUserSchema), userController.updat
  *             properties:
  *               latitude:
  *                 type: number
+ *                 minimum: -90
+ *                 maximum: 90
  *                 example: 37.7749
  *               longitude:
  *                 type: number
+ *                 minimum: -180
+ *                 maximum: 180
  *                 example: -122.4194
+ *               activateRadar:
+ *                 type: boolean
+ *                 default: false
+ *                 description: Explicitly activate Radar together with this position. Cannot override invisible mode.
  *     responses:
  *       200:
- *         description: Location updated successfully
+ *         description: Location saved
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean }
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     userId: { type: string, format: uuid }
+ *                     isVisible: { type: boolean }
+ *                     invisibleMode: { type: boolean }
+ *       401:
+ *         description: Invalid session
  *       403:
- *         description: Forbidden
+ *         description: Account hidden or verification required
+ *       422:
+ *         description: Invalid position, activation flag or missing display name
  */
 router.patch("/location", authenticate, validate(updateLocationSchema), userController.updateLocation)
 
@@ -91,7 +129,8 @@ router.patch("/location", authenticate, validate(updateLocationSchema), userCont
  * @swagger
  * /api/users/visibility:
  *   patch:
- *     summary: Toggle user visibility
+ *     summary: Set visibility for every device
+ *     description: Turning visibility on allows reuse of the last saved position. Turning it off immediately hides people and signals and blocks location writes.
  *     tags: [Users]
  *     security:
  *       - bearerAuth: []

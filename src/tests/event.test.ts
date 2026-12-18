@@ -73,6 +73,7 @@ describe("Event API", () => {
     const migrations = [
       users,
       profiles,
+      (await import("../migrations/20250124000003-create-connections-table")).default,
       await import("../migrations/20251031033621-create-events-table"),
       await import("../migrations/20251031033632-create-event-interests-table"),
       await import("../migrations/20251105074503-create-subscription-plans-table"),
@@ -87,7 +88,7 @@ describe("Event API", () => {
     for (const migration of migrations) {
       await migration.up(sequelize.getQueryInterface(), DataTypes);
     }
-    await sequelize.query("ALTER TABLE users ADD COLUMN display_name text, ADD COLUMN is_visible boolean NOT NULL DEFAULT false");
+    await sequelize.query("ALTER TABLE users ADD COLUMN display_name text, ADD COLUMN birth_date timestamptz, ADD COLUMN is_visible boolean NOT NULL DEFAULT false");
     await sequelize.getQueryInterface().addColumn({ tableName: "events", schema }, "category", {
       type: DataTypes.STRING,
     });
@@ -101,6 +102,8 @@ describe("Event API", () => {
     await optionalCountryMigration.up(sequelize.getQueryInterface());
     await radarDiscoveryMigration.up(sequelize.getQueryInterface());
     await signalViewsMigration.up(sequelize.getQueryInterface());
+    await (await import("../migrations/20261214110000-agenda")).default.up(sequelize.getQueryInterface());
+    await (await import("../migrations/20261214111000-account-presence")).default.up(sequelize.getQueryInterface());
     await Subscription.schema(schema).sync();
 
     await sequelize.query(`
@@ -113,7 +116,7 @@ describe("Event API", () => {
   }, 30000);
 
   beforeEach(async () => {
-    await sequelize.query("TRUNCATE events, event_interests");
+    await sequelize.query("TRUNCATE events, event_interests CASCADE");
   });
 
   afterEach(() => jest.restoreAllMocks());
@@ -339,15 +342,13 @@ describe("Event API", () => {
 
     const detail = await request(app).get(`${events}/${visibleId}`).set("Authorization", auth(visitor));
     expect(detail.body.Organizer).toEqual({ userId: owner, displayName: "Organizer" });
-    expect(detail.body.InterestedUsers).toEqual(expect.arrayContaining([
-      { userId: visitor, displayName: "Visitor" },
-      { userId: thirdUser, displayName: "Third" },
-    ]));
+    expect(detail.body).toMatchObject({interestCount:2,isInterested:true});
+    expect(detail.body).not.toHaveProperty("InterestedUsers");
     expect((await request(app).get(`${events}/${hiddenId}`).set("Authorization", auth(visitor))).status).toBe(404);
     expect((await request(app).get(`${events}/${hiddenId}`).set("Authorization", auth(owner))).status).toBe(200);
     expect((await request(app).get(`${events}?page=0`)).status).toBe(400);
     expect((await request(app).get(`${events}/invalid`).set("Authorization", auth(owner))).status).toBe(400);
-    expect((await request(app).get(`${events}/${visibleId}`)).status).toBe(401);
+    expect((await request(app).get(`${events}/${visibleId}`)).status).toBe(200);
   });
 
   it("validates resulting dates and serializes concurrent partial PUTs", async () => {
@@ -508,9 +509,10 @@ describe("Event API", () => {
     const firstPage = await request(app).get(events).query(query);
     expect(firstPage.status).toBe(200);
     expect(firstPage.body).toMatchObject({
-      count: 3, rows: [{ eventId: firstId, InterestedUsers: expect.arrayContaining([{ userId: visitor, displayName: "Visitor" }]) }],
+      count: 3, rows: [{ eventId: firstId }],
     });
-    expect(firstPage.body.rows[0].InterestedUsers).toHaveLength(2);
+    expect(firstPage.body.rows[0].interestCount).toBe(2);
+    expect(firstPage.body.rows[0]).not.toHaveProperty("InterestedUsers");
     const secondPage = await request(app).get(events).query({ ...query, page: 2 });
     expect(secondPage.body).toMatchObject({ count: 3, rows: [{ eventId: secondId }] });
     const emptyPage = await request(app).get(events).query({ ...query, page: 4 });
@@ -554,14 +556,18 @@ describe("Event API", () => {
       FROM subscription_plans WHERE name = 'Free'
     `, { bind: [randomUUID(), owner] });
 
+    await sequelize.query("UPDATE users SET is_visible=true,is_verified=true WHERE user_id=$1",{bind:[owner]});
     const radarQuery = (radius: number) => request(app).get(radar).set("Authorization", auth(owner)).query({ ...origin, radius });
-    expect((await radarQuery(2000)).body.data).toEqual({ events: [], users: [], signals: [] });
+    const remoteOrigin = await radarQuery(5000);
+    expect(remoteOrigin.body.data).toMatchObject({ events: [{ eventId: event.eventId }], users: [], signals: [] });
+    await request(app).patch("/api/users/location").set("Authorization", auth(owner)).send(origin).expect(200);
+    expect((await radarQuery(2000)).body.data).toEqual({ events: [], users: [], signals: [],total:0 });
     const nearby = await radarQuery(5000);
     expect(nearby.status).toBe(200);
     expect(nearby.body.data).toMatchObject({
       events: [{ eventId: event.eventId, distance: expect.any(Number) }],
-      users: [{ userId: visitor, lastLatitude: 0, lastLongitude: 0.027, distance: expect.any(Number) }],
-      signals: [{ senderId: visitor, distance: expect.any(Number) }],
+      users: [{ userId: visitor, sector:"E", distanceBand:{min:3000,max:4000} }],
+      signals: [{ senderId: visitor, sector:"E", rank:expect.any(Number) }],
     });
     expect((await radarQuery(10_000)).status).toBe(200);
     expect((await radarQuery(10_001)).status).toBe(403);

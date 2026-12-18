@@ -1,115 +1,100 @@
-import { notFound, badRequest } from '../utils/errors';
-import type { SendMessageInput, MarkAsReadInput } from '../schemas/message.schema';
-import { Op } from 'sequelize';
+import { notFound, badRequest } from "../utils/errors"
+import type { SendMessageInput, MarkAsReadInput } from "../schemas/message.schema"
+import { Op } from "sequelize"
 import Message from "../models/message.model"
-import Signal from '../models/signal.model';
-import User from "../models/user.model";
-import Profile from "../models/profile.model";
-import type {
-  IMessageResponse,
-} from "../interfaces/message.interface"
-import { getNearbyUsers } from './radar.service';
-import { sequelize } from '../models';
-import { getUserById } from './user.service';
-import { createNotification } from './notification.service';
-import { NotificationType } from '../interfaces/notification.interface';
+import Signal from "../models/signal.model"
+import User from "../models/user.model"
+import Profile from "../models/profile.model"
+import type { IMessageResponse } from "../interfaces/message.interface"
+import { eligibleSignal } from "./signal.service"
+import { tooManyRequests, forbidden } from "@hapi/boom"
+import { sequelize } from "../models"
 
-import { publicUserContext, serializeParticipant } from "./user-directory.service";
+import { createNotification } from "./notification.service"
+import { NotificationType } from "../interfaces/notification.interface"
+
+import { publicUserContext, publicUserInclude, serializeParticipant } from "./user-directory.service"
 
 export const sendMessage = async (senderId: string, data: SendMessageInput): Promise<IMessageResponse> => {
-  const sender = await User.scope("personal").findByPk(senderId, { include: "Profile" });
+  const sender = await User.scope("personal").findByPk(senderId, { include: "Profile" })
   if (!sender) {
-    throw badRequest("Sender not found");
+    throw badRequest("Sender not found")
   }
 
-  const receiver = await User.scope("personal").findByPk(data.receiverId, { include: "Profile" });
+  const receiver = await User.scope("personal").findByPk(data.receiverId, { include: "Profile" })
   if (!receiver) {
-    throw badRequest("Receiver not found");
+    throw badRequest("Receiver not found")
   }
   if (sender.userId === receiver.userId) {
-    throw badRequest("Cannot send message to yourself");
+    throw badRequest("Cannot send message to yourself")
   }
 
-  let signal: Signal | null = null;
-  if (data.signalId) {
-    /*if (!sender.isVisible) {
-      throw badRequest("You cannot reply to signals while invisible");
-    } */
-
-    if (sender.lastLatitude == null || sender.lastLongitude == null) {
-      throw badRequest("Your location is not available");
-    }
-
-    signal = await Signal.findByPk(data.signalId, {
-      attributes: { exclude: ["viewCount"] },
-      include: [{ model: User, as: "Sender", attributes: [], where: { accountType: "personal" } }],
-    });
-    if (!signal) {
-      throw badRequest("Signal not found");
-    }
-
-    if (signal.senderId !== receiver.userId) {
-      const radarConnections = receiver.lastLatitude === null || receiver.lastLongitude === null
-        ? []
-        : await getNearbyUsers(receiver.userId, {
-          latitude: Number(receiver.lastLatitude),
-          longitude: Number(receiver.lastLongitude),
-          radius: 5000,
-        });
-      const signalSenderId = signal.senderId;
-      if (!radarConnections.some((connection) => connection.userId === signalSenderId)) {
-        throw badRequest("Signal does not belong to the receiver or is not in their radar");
-      }
-    }
-  }
-
-  // Messages in either direction are the history for this pair. Starting a chat only inserts a message.
   return sequelize.transaction(async (transaction) => {
-    const message = await Message.create({
-      senderId: sender.userId,
-      receiverId: receiver.userId,
-      content: data.content,
-      signalId: data.signalId,
-      isRead: false,
-    }, { transaction });
+    let signal: Signal | null = null
+    if (data.signalId) {
+      // Serialize replies per sender while allowing KEY SHARE for the receiver FK in a concurrent reply.
+      await User.findByPk(senderId, { attributes: ["userId"], transaction, lock: transaction.LOCK.NO_KEY_UPDATE })
+      const author = await eligibleSignal(data.signalId, senderId, transaction)
+      if (author !== receiver.userId) throw forbidden("Only the author can receive a reply")
+      const replies = await Message.count({
+        transaction,
+        where: { senderId, signalId: { [Op.ne]: null }, createdAt: { [Op.gt]: new Date(Date.now() - 60000) } },
+      })
+      if (replies >= 10) throw tooManyRequests("Signal reply limit reached")
+      signal = await Signal.findByPk(data.signalId, {
+        transaction,
+        attributes: ["signalId", "senderId", "note", "createdAt"],
+      })
+      if (!signal) throw notFound("Signal not found")
+    }
+    const message = await Message.create(
+      {
+        senderId: sender.userId,
+        receiverId: receiver.userId,
+        content: data.content,
+        signalId: data.signalId,
+        isRead: false,
+      },
+      { transaction }
+    )
 
     const messageResponse: IMessageResponse = {
-      ...message.toJSON(),
+      messageId: message.messageId,
+      content: message.content,
+      senderId: message.senderId,
+      receiverId: message.receiverId,
+      signalId: message.signalId,
+      createdAt: message.createdAt,
+      updatedAt: message.updatedAt,
+      isRead: message.isRead,
       Sender: publicUserContext(sender),
       Receiver: publicUserContext(receiver),
-    };
+    }
     if (signal) {
-      messageResponse.Signal = signal.toJSON();
+      messageResponse.Signal = signal.toJSON()
     }
 
+    const nick = sender.displayName || sender.username || "Radar"
+    const en = receiver.Profile?.language === "en"
+    const action = signal
+      ? en
+        ? "replied to your signal"
+        : "respondió tu señal"
+      : en
+        ? "sent you a new message"
+        : "te envió un mensaje"
     await createNotification(
       receiver.userId,
-      NotificationType.NEW_MESSAGE,
-      signal
-        ? `${sender.displayName} ha respondido tu señal`
-        : `${sender.displayName} te ha enviado un nuevo mensaje`,
-      transaction,
-    );
+      signal ? NotificationType.SIGNAL_REPLY : NotificationType.NEW_MESSAGE,
+      `${nick} ${action}`,
+      transaction
+    )
 
-    if (signal) {
-      await createNotification(
-        signal.senderId,
-        NotificationType.SIGNAL_REPLY,
-        `${sender.firstName} has replied to your signal.`,
-        transaction,
-      );
-    }
+    return messageResponse
+  })
+}
 
-    return messageResponse;
-  });
-};
-
-export const getRecentConversations = async (
-  userId: string,
-  page = 1,
-  limit = 10,
-  all = false
-) => {
+export const getRecentConversations = async (userId: string, page = 1, limit = 10, all = false) => {
   try {
     // 1️⃣ Buscar todos los mensajes del usuario
     const messages = await Message.findAll({
@@ -121,10 +106,8 @@ export const getRecentConversations = async (
           },
         },
       },
-      order: [['createdAt', 'DESC']],
+      order: [["createdAt", "DESC"]],
     })
-
-    const logguedUser = await getUserById(userId);
 
     // 2️⃣ Agrupar por el otro usuario
     const seen = new Set<string>()
@@ -132,45 +115,23 @@ export const getRecentConversations = async (
     const conversations: any[] = []
 
     for (const msg of messages) {
-      const otherUserId =
-        msg.senderId === userId ? msg.receiverId : msg.senderId
+      const otherUserId = msg.senderId === userId ? msg.receiverId : msg.senderId
 
       if (!otherUserId || seen.has(otherUserId)) continue
       seen.add(otherUserId)
 
       const otherUser = await User.scope("personal").findByPk(otherUserId, {
-        attributes: {
-          exclude: ["passwordHash", "emailVerificationToken", "googleId", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
-          include: [
-            [
-              sequelize.fn(
-                'ST_Distance',
-                sequelize.cast(
-                  sequelize.fn('ST_MakePoint', logguedUser.lastLongitude, logguedUser.lastLatitude),
-                  'geography'
-                ),
-                sequelize.cast(
-                  sequelize.fn('ST_MakePoint', sequelize.col('last_longitude'), sequelize.col('last_latitude')),
-                  'geography'
-                )
-              ),
-              'distance',
-            ],
-            "userId", "displayName"
-          ],
-          
-        }, 
+        attributes: ["userId", "displayName", "username"],
         include: [
           {
             model: Profile,
             attributes: ["photoUrl", "age", "showAge"],
-            as: "Profile"
-
+            as: "Profile",
           },
         ],
       })
 
-      if (!otherUser) continue;
+      if (!otherUser) continue
 
       const unreadCount = await Message.count({
         where: {
@@ -199,9 +160,7 @@ export const getRecentConversations = async (
     }
 
     // 3️⃣ Paginación simple
-    const paginated = all
-      ? conversations
-      : conversations.slice((page - 1) * limit, page * limit)
+    const paginated = all ? conversations : conversations.slice((page - 1) * limit, page * limit)
 
     return { conversations: paginated, total: conversations.length }
   } catch (error) {
@@ -211,9 +170,8 @@ export const getRecentConversations = async (
 
 export const getMessagesBetweenUsers = async (userId1: string, userId2: string) => {
   try {
-    const logguedUser = await getUserById(userId1);
-
     const messages = await Message.findAll({
+      attributes: ["messageId", "content", "senderId", "receiverId", "signalId", "createdAt", "isRead"],
       where: {
         [Op.or]: [
           { senderId: userId1, receiverId: userId2 },
@@ -226,80 +184,20 @@ export const getMessagesBetweenUsers = async (userId1: string, userId2: string) 
         },
       },
       include: [
-        {
-          model: User,
-          as: "Sender",
-          where: { accountType: "personal" },
-          attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "googleId", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
-            include: [
-              [
-                sequelize.fn(
-                  'ST_Distance',
-                  sequelize.cast(
-                    sequelize.fn('ST_MakePoint', logguedUser.lastLongitude, logguedUser.lastLatitude),
-                    'geography'
-                  ),
-                  sequelize.cast(
-                    sequelize.fn('ST_MakePoint', sequelize.col('Sender.last_longitude'), sequelize.col('Sender.last_latitude')),
-                    'geography'
-                  )
-                ),
-                'distance',
-              ],
-            ],
-          }, 
-          include: [
-            {
-              model: Profile,
-              as: "Profile",
-              attributes: ["photoUrl", "bio", "age", "interests", "province", "showAge", "showLocation"],
-            },
-          ],
-        },
-        {
-          model: User,
-          as: "Receiver",
-          where: { accountType: "personal" },
-          attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "googleId", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
-            include: [
-              [
-                sequelize.fn(
-                  'ST_Distance',
-                  sequelize.cast(
-                    sequelize.fn('ST_MakePoint', logguedUser.lastLongitude, logguedUser.lastLatitude),
-                    'geography'
-                  ),
-                  sequelize.cast(
-                    sequelize.fn('ST_MakePoint', sequelize.col('Receiver.last_longitude'), sequelize.col('Receiver.last_latitude')),
-                    'geography'
-                  )
-                ),
-                'distance',
-              ],
-            ],
-          }, 
-          include: [
-            {
-              model: Profile,
-              as: "Profile",
-              attributes: ["photoUrl", "bio", "age", "interests", "province", "showAge", "showLocation"],
-            },
-          ],
-        },
-        { association: "Signal", attributes: { exclude: ["viewCount"] } },
+        publicUserInclude("Sender"),
+        publicUserInclude("Receiver"),
+        { association: "Signal", attributes: ["signalId", "senderId", "createdAt", "note"] },
       ],
       order: [["createdAt", "ASC"]],
-    });
+    })
 
     return messages.map((message) => ({
       ...message.get({ plain: true }),
       Sender: serializeParticipant(message.Sender),
       Receiver: serializeParticipant(message.Receiver),
-    }));
+    }))
   } catch (error) {
-    throw badRequest(error);
+    throw badRequest(error)
   }
 }
 
@@ -322,7 +220,7 @@ export const markMessagesAsRead = async (userId: string, data: MarkAsReadInput) 
 
     return { message: "Messages marked as read" }
   } catch (error) {
-    throw badRequest(error);
+    throw badRequest(error)
   }
 }
 
@@ -343,55 +241,38 @@ export const getUnreadMessageCount = async (userId: string) => {
 
     return { count }
   } catch (error) {
-    throw badRequest(error);
+    throw badRequest(error)
   }
 }
 
 export const deleteMessage = async (messageId: string, userId: string) => {
   try {
-    const message = await Message.findByPk(messageId);
+    const message = await Message.findByPk(messageId)
     if (!message) {
-      throw notFound("Message not found");
+      throw notFound("Message not found")
     }
 
     if (message.senderId !== userId && message.receiverId !== userId) {
-      throw badRequest("You are not a participant in this conversation");
+      throw badRequest("You are not a participant in this conversation")
     }
 
     if (!message.deletedFor.includes(userId)) {
-      const updatedDeletedFor = [...message.deletedFor, userId];
-      await message.update({ deletedFor: updatedDeletedFor });
+      const updatedDeletedFor = [...message.deletedFor, userId]
+      await message.update({ deletedFor: updatedDeletedFor })
     }
 
-    return { message: "Message deleted successfully" };
+    return { message: "Message deleted successfully" }
   } catch (error) {
-    throw badRequest(error);
+    throw badRequest(error)
   }
-};
+}
 
 export const deleteConversation = async (userId: string, otherUserId: string) => {
-  try {
-    await sequelize.transaction(async (transaction) => {
-      const messages = await Message.findAll({
-        where: {
-          [Op.or]: [
-            { senderId: userId, receiverId: otherUserId },
-            { senderId: otherUserId, receiverId: userId },
-          ],
-          [Op.not]: { deletedFor: { [Op.contains]: [userId] } },
-        },
-        attributes: ["messageId", "deletedFor"],
-        order: [["messageId", "ASC"]],
-        transaction,
-        lock: transaction.LOCK.UPDATE,
-      });
-
-      for (const message of messages) {
-        await message.update({ deletedFor: [...message.deletedFor, userId] }, { transaction });
-      }
-    });
-    return { message: "Conversation deleted successfully" };
-  } catch (error) {
-    throw badRequest(error);
-  }
-};
+  await sequelize.query(
+    `UPDATE messages SET deleted_for=deleted_for || jsonb_build_array($1::text)
+    WHERE ((sender_id=$1::uuid AND receiver_id=$2) OR (sender_id=$2 AND receiver_id=$1::uuid))
+      AND NOT deleted_for @> jsonb_build_array($1::text)`,
+    { bind: [userId, otherUserId] }
+  )
+  return { message: "Conversation deleted successfully" }
+}

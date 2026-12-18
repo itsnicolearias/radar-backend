@@ -27,18 +27,21 @@ const router = Router();
  *     responses:
  *       201:
  *         description: Signal sent successfully
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Signal' }
  *       401:
  *         description: Unauthorized
  *       403:
- *         description: Forbidden
+ *         description: Radar unavailable, inactive subscription or signal sending disabled
  *       429:
- *         description: Too many requests
+ *         description: The rolling 24-hour signal quota has been reached
  */
 router.post(
   '/send',
   authenticate,
-  checkPlanLimits('signal'),
   validate(sendSignalSchema),
+  checkPlanLimits('signal'),
   SignalController.sendSignal
 );
 

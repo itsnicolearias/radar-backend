@@ -1,57 +1,17 @@
-import { Response, NextFunction } from 'express';
-import { AuthRequest } from './auth.middleware';
-import  Subscription from '../models/subscription.model';
-import  SubscriptionPlan  from '../models/subscriptionPlan.model';
-import Signal  from '../models/signal.model';
-import boom from '@hapi/boom';
-import { Op } from 'sequelize';
+import type { RequestHandler } from "express"
+import type { AuthRequest } from "./auth.middleware"
+import { getActivePlan, planPermissions, type PlanFeature } from "../services/subscription-access.service"
+import { unauthorized } from "../utils/errors"
 
-export const checkPlanLimits = (feature: string) => {
-  return async (req: AuthRequest, _res: Response, next: NextFunction) => {
+// Check access before running the handler. Mutable quotas belong in the write transaction.
+export function checkPlanLimits(feature: PlanFeature): RequestHandler {
+  return async (req: AuthRequest, _res, next) => {
     try {
-      const userId = req.user!.userId;
-
-      const subscription = await Subscription.findOne({
-        where: { userId },
-        include: [
-          {
-            model: SubscriptionPlan,
-            as: 'Plan',
-            attributes: ["name"],
-          },
-        ],
-      });
-
-      if (!subscription) {
-        throw boom.forbidden('No active subscription found');
-      }
-
-      const planName = subscription.Plan.name;
-
-      if (feature === 'signal') {
-        if (planName === 'Free') {
-
-          const oneDayAgo = new Date();
-          oneDayAgo.setDate(oneDayAgo.getDate() - 1);
-
-          const signalCount = await Signal.count({
-            where: {
-              senderId: userId,
-              createdAt: {
-                [Op.gte]: oneDayAgo,
-              },
-            },
-          });
-
-          if (signalCount >= 1) {
-            throw boom.tooManyRequests('Free plan users can only send 1 signal every 24 hours');
-          }
-        }
-      }
-
-      next();
+      if (!req.user) throw unauthorized()
+      planPermissions[feature](await getActivePlan(req.user.userId))
+      next()
     } catch (error) {
-      next(error);
+      next(error)
     }
-  };
-};
+  }
+}

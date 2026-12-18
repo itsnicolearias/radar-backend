@@ -1,15 +1,61 @@
 import { Router } from "express"
 import * as authController from "../controllers/auth.controller"
 import { validate } from "../middlewares/validation.middleware"
-import {
-  registerUserSchema,
-  loginUserSchema,
-  resendVerificationEmailSchema,
-} from '../schemas/auth.schema';
-import { authenticate } from '../middlewares/auth.middleware';
-import { googleAuthLimiter, resendVerificationLimiter } from '../middlewares/rateLimit.middleware';
+import { registerUserSchema, loginUserSchema, resendVerificationEmailSchema } from "../schemas/auth.schema"
+import { googleAuthLimiter, resendVerificationLimiter } from "../middlewares/rateLimit.middleware"
 
-const router = Router();
+import { rateLimit } from "express-rate-limit"
+import { z } from "zod"
+import { requestReset, resetPassword } from "../services/password.service"
+import { setTimeout as delay } from "node:timers/promises"
+import { tooManyRequests } from "@hapi/boom"
+
+import { authenticate, type AuthRequest } from "../middlewares/auth.middleware"
+import { disconnectSession } from "../config/realtime"
+
+const router = Router()
+router.post("/logout", authenticate, (req: AuthRequest, res) => {
+  const { userId, sessionId = "legacy" } = req.user!
+  disconnectSession(userId, sessionId)
+  res.sendStatus(204)
+})
+const resetOriginLimit = rateLimit({
+  windowMs: 900000,
+  limit: 30,
+  handler: (_req, _res, next) => next(tooManyRequests()),
+})
+const resetAccountLimit = rateLimit({
+  windowMs: 900000,
+  limit: 5,
+  keyGenerator: (req) => req.body.email.toLowerCase(),
+  handler: (_req, _res, next) => next(tooManyRequests()),
+})
+router.post(
+  "/forgot-password",
+  resetOriginLimit,
+  validate(resendVerificationEmailSchema),
+  resetAccountLimit,
+  async (req, res, next) => {
+    try {
+      await Promise.all([requestReset(req.body.email), delay(250)])
+      res.json({ success: true, message: "If the account exists, we sent a reset link" })
+    } catch (error) {
+      next(error)
+    }
+  }
+)
+const resetSchema = z.object({
+  token: z.string().regex(/^[a-f0-9]{64}$/),
+  newPassword: registerUserSchema.shape.password,
+})
+router.post("/reset-password", resetOriginLimit, validate(resetSchema), async (req, res, next) => {
+  try {
+    await resetPassword(req.body.token, req.body.newPassword)
+    res.json({ success: true })
+  } catch (error) {
+    next(error)
+  }
+})
 
 /**
  * @swagger
@@ -126,7 +172,7 @@ router.post("/register", validate(registerUserSchema), authController.register)
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.post("/login", validate(loginUserSchema), authController.login);
+router.post("/login", validate(loginUserSchema), authController.login)
 
 /**
  * @swagger
@@ -156,11 +202,11 @@ router.post("/login", validate(loginUserSchema), authController.login);
  *         description: User not found
  */
 router.post(
-  '/resend-verification',
+  "/resend-verification",
   resendVerificationLimiter,
   validate(resendVerificationEmailSchema),
-  authController.resendVerificationEmail,
-);
+  authController.resendVerificationEmail
+)
 
 /**
  * @swagger

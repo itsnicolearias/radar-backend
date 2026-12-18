@@ -53,7 +53,7 @@ class EventController {
 
   async findById(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      const event = await eventService.findById(req.params.eventId, authenticatedUserId(req));
+      const event = await eventService.findById(req.params.eventId, req.user?.userId);
       res.json(event);
     } catch (error) {
       next(error);

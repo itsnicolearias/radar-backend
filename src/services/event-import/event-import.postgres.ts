@@ -30,7 +30,7 @@ class PostgresImportStore implements ImportStore {
   private async existing(source: string, id: string) {
     const [row] = await this.select<{ eventId: string; snapshot: Draft | null }>(
       `SELECT event_id AS "eventId", import_snapshot AS snapshot FROM events
-      WHERE lower(btrim(source_name)) = $source AND external_id = $id`, { source, id: storedId(id) },
+      WHERE event_type='event' AND lower(btrim(source_name)) = $source AND external_id = $id`, { source, id: storedId(id) },
     )
     return row
   }
@@ -42,7 +42,7 @@ class PostgresImportStore implements ImportStore {
   async recent(source: string, since: Date, exclude: string[]) {
     const rows = await this.select<{ snapshot: Draft }>(`
       SELECT import_snapshot AS snapshot FROM events
-      WHERE lower(btrim(source_name)) = $source AND import_snapshot IS NOT NULL
+      WHERE event_type='event' AND lower(btrim(source_name)) = $source AND import_snapshot IS NOT NULL
         AND NOT (external_id = ANY(CAST($exclude AS text[])))
         AND (coalesce(end_date, start_date, created_at) >= $since
           OR left(coalesce(import_snapshot->'event'->>'end', import_snapshot->'event'->>'start'), 10) >= $sinceDay)
@@ -82,7 +82,7 @@ class PostgresImportStore implements ImportStore {
   async checked(source: string, id: string) {
     await sequelize.query(`
       UPDATE events SET import_checked_at = now()
-      WHERE lower(btrim(source_name)) = $source AND external_id = $id
+      WHERE event_type='event' AND lower(btrim(source_name)) = $source AND external_id = $id
     `, { bind: { source, id: storedId(id) }, transaction: this.transaction, logging: false })
   }
 
@@ -195,6 +195,15 @@ export async function runStoredImport(adapters: EventSourceAdapter[], options: {
       }
       const result = await importEvents(options.repair ? await store.repairSources() : adapters, store, lookup, options.repair)
       if (options.dryRun) throw new DryRunRollback(result)
+      if (!options.repair) for (const source of result.sources) {
+        const partial = source.sourceErrors || source.rejected || source.geocodingErrors
+        const [last] = await sequelize.query<{succeeded_at:Date}>(partial
+          ? "SELECT succeeded_at FROM event_import_success WHERE source=$1"
+          : `INSERT INTO event_import_success(source,succeeded_at) VALUES($1,clock_timestamp())
+             ON CONFLICT(source) DO UPDATE SET succeeded_at=excluded.succeeded_at RETURNING succeeded_at`,
+          {bind:[source.source],type:QueryTypes.SELECT,transaction})
+        source.lastSuccessAt=last?.succeeded_at??null
+      }
       return result
     })
   } catch (error) {

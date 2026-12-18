@@ -20,8 +20,10 @@ This document provides a comprehensive reference for all the API endpoints, incl
       "isVerified": "boolean",
       "displayName": "string | null",
       "birthDate": "Date | null",
-      "lastLatitude": "",
-      "lastLongitude": ""
+      "username": "string",
+      "onboardingCompletedAt": "Date | null",
+      "isVisible": "boolean",
+      "invisibleMode": "boolean"
     }
   }
   ```
@@ -42,8 +44,10 @@ This document provides a comprehensive reference for all the API endpoints, incl
       "isVerified": "boolean",
       "displayName": "string | null",
       "birthDate": "Date | null",
-      "lastLatitude": "",
-      "lastLongitude": ""
+      "username": "string",
+      "onboardingCompletedAt": "Date | null",
+      "isVisible": "boolean",
+      "invisibleMode": "boolean"
     }
   }
   ```
@@ -516,45 +520,9 @@ This document provides a comprehensive reference for all the API endpoints, incl
 
 ### GET /nearby
 
-- **Description:** Get nearby users, events, and signals from the requested location. See [BE-02](BE-02-visibilidad-eventos.md) for event visibility and plan limits.
-- **Request Query:** `latitude: number`, `longitude: number`, `radius?: number` (meters, default 1000)
-- **Response Type:** `IRadarNearbyResponse`
-  ```json
-  {
-    "users": [
-      {
-        "userId": "string",
-        "firstName": "string",
-        "lastName": "string",
-        "email": "string",
-        "displayName": "string | null",
-        "birthDate": "Date | null",
-        "isVerified": "boolean",
-        "lastLatitude": "number | null",
-        "lastLongitude": "number | null",
-        "lastSeenAt": "Date | null",
-        "distance": "number",
-        "Profile": {
-          "photoUrl": "string | null",
-          "bio": "string | null",
-          "age": "number | null",
-          "interests": "string[] | null"
-        }
-      }
-    ],
-    "events": [],
-    "signals": [
-      {
-        "signalId": "string",
-        "senderId": "string",
-        "note": "string | null",
-        "createdAt": "Date",
-        "updatedAt": "Date",
-        "distance": "number"
-      }
-    ]
-  }
-  ```
+The requested coordinates select activities. People and signals use the observer’s last authorized account position and require visibility. See the [shared contract](radar-fase-1.md) for activation and the visibility policy.
+
+The query accepts `latitude`, `longitude` and optional `radius` in meters (default 1000). The response includes `data.users`, `data.events`, `data.signals` and `data.total`. A person has `userId`, `username`, `displayName`, `Profile`, `distanceBand`, `sector` and `rank`. Only signals carry `expiresAt`. A signal shares its sender’s rank. Event coordinates remain public.
 
 ## Signals (`/api/signals`)
 
@@ -569,8 +537,7 @@ This document provides a comprehensive reference for all the API endpoints, incl
     "senderId": "string",
     "note": "string | null",
     "createdAt": "Date",
-    "updatedAt": "Date",
-    "distance": "number"
+    "expiresAt": "Date"
   }
   ```
 
@@ -591,8 +558,8 @@ This document provides a comprehensive reference for all the API endpoints, incl
     "isVerified": "boolean",
     "invisibleMode": "boolean",
     "isVisible": "boolean",
-    "lastLatitude": "number | null",
-    "lastLongitude": "number | null",
+    "username": "string",
+    "onboardingCompletedAt": "Date | null",
     "lastSeenAt": "Date | null",
     "createdAt": "Date",
     "updatedAt": "Date",
@@ -643,17 +610,11 @@ This document provides a comprehensive reference for all the API endpoints, incl
 
 ### PATCH /location
 
-- **Description:** Update user location
-- **Request Body:** `UpdateLocationInput`
-- **Response Type:** `IUpdateLocationResponse`
-  ```json
-  {
-    "userId": "string",
-    "latitude": "number | null",
-    "longitude": "number | null",
-    "lastSeenAt": "Date"
-  }
-  ```
+Send `{latitude, longitude, activateRadar?: boolean}` after obtaining permission. Pass `activateRadar: true` for explicit onboarding activation. The saved location persists across inactivity and logout. The response contains `data.userId`, `data.isVisible` and `data.invisibleMode`. Use `PATCH /visibility` to undo invisible mode.
+
+### DELETE /location
+
+Legacy clients receive HTTP 204. The account retains its location and visibility.
 
 ### PATCH /visibility
 

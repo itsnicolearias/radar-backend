@@ -1,3 +1,4 @@
+import { invalidateEvents } from "../config/realtime";
 import { Op, Transaction, UniqueConstraintError } from "sequelize";
 import { RADAR_EVENT_OWNER_ID } from "../constants/account.constants";
 import { sequelize, User } from "../models";
@@ -57,6 +58,7 @@ function withLockedImport<T>(eventId: string, update: (_event: Event, _transacti
       transaction,
     });
     if (!event) throw notFound("Imported event not found");
+    transaction.afterCommit(invalidateEvents);
     return update(event, transaction);
   });
 }
@@ -86,6 +88,7 @@ type ImportedDraftInput = Omit<ImportEventInput, "startDate"> & { startDate: Dat
 
 export async function ensureImportedDraft(data: ImportedDraftInput, transaction?: Transaction) {
   const identity = {
+    eventType:"event" as const,
     externalId: data.externalId,
     [Op.and]: sequelize.where(
       sequelize.fn("lower", sequelize.fn("btrim", sequelize.col("source_name"))),
@@ -105,6 +108,7 @@ export async function ensureImportedDraft(data: ImportedDraftInput, transaction?
 
   const create = (writeTransaction?: Transaction) => Event.create({
     ...data,
+    eventType:"event",
     endDate: data.endDate ?? null,
     userId: owner.userId,
     isPublic: true,

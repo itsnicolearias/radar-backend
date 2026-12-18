@@ -10,6 +10,7 @@ export interface INotificationResponse {
 }
 
 export enum NotificationType {
+  PLAN_CANCELLED = "plan_cancelled",
   NEW_MESSAGE = "new_message",
   CONNECTION_REQUEST = "connection_request",
   CONNECTION_ACCEPT = "connection_accept",

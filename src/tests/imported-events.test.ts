@@ -18,7 +18,7 @@ import seedRadar from "../seeders/20261208121500-create-radar-institutional-acco
 import { createConnection } from "../services/connection.service";
 import { sendMessage } from "../services/message.service";
 import signalService from "../services/signal.service";
-import { Event, EventInterest, Profile, sequelize, Signal, Subscription, SubscriptionPlan, User } from "../models";
+import { Connection, Event, EventInterest, Profile, sequelize, Signal, Subscription, SubscriptionPlan, User } from "../models";
 import * as geocoding from "../services/geocoding/geocoding.service";
 import { config } from "../config/config";
 import { generateToken } from "../utils/jwt";
@@ -90,6 +90,7 @@ describe("Official and external event moderation", () => {
     await SubscriptionPlan.schema(schema).sync();
     await Subscription.schema(schema).sync();
     await Signal.schema(schema).sync();
+    await Connection.schema(schema).sync();
     const queryInterface = sequelize.getQueryInterface();
     for (const migration of baseEventMigrations) {
       await migration.up(queryInterface);
@@ -129,6 +130,9 @@ describe("Official and external event moderation", () => {
     await accountTypeMigration.up(queryInterface);
     await observationsMigration.up(queryInterface);
     await schedulesMigration.up(queryInterface);
+    await (await import("../migrations/20261214110000-agenda")).default.up(queryInterface);
+    await sequelize.query("ALTER TABLE users DROP COLUMN session_version, DROP COLUMN onboarding_completed_at");
+    await (await import("../migrations/20261214111000-account-presence")).default.up(queryInterface);
     await coversMigration.up(queryInterface);
     await seedRadar.up(queryInterface);
     await seedRadar.up(queryInterface);
@@ -199,9 +203,9 @@ describe("Official and external event moderation", () => {
       .expect(rejectedLogin.status).expect(rejectedLogin.body);
     await request(app).post("/api/auth/register").send({
       email: RADAR_EVENT_OWNER_EMAIL.toUpperCase(), password: "password123", firstName: "Radar", lastName: "Institucional",
-    }).expect(400).expect({ success: false, message: "Email already registered" });
+    }).expect(400).expect({ success: false, code:"CONFLICT", message: "Email already registered" });
     await request(app).post("/api/auth/resend-verification")
-      .send({ email: RADAR_EVENT_OWNER_EMAIL }).expect(400).expect({ success: false, message: "User not found" });
+      .send({ email: RADAR_EVENT_OWNER_EMAIL }).expect(400).expect({ success: false, code:"BAD_REQUEST", message: "User not found" });
     process.env.RADAR_EVENT_ADMIN_USER_IDS += `,${owner.userId}`;
     await request(app).get(`${admin}/drafts`).set("Authorization", bearer(owner)).expect(401);
     await request(app).get(`${events}/${legacyEventId}`).set("Authorization", bearer(owner)).expect(401);
@@ -211,12 +215,12 @@ describe("Official and external event moderation", () => {
       expect(response.body.data.users.map(({ userId }: { userId: string }) => userId)).not.toContain(owner.userId);
     });
     await request(app).post("/api/connections").set("Authorization", regular)
-      .send({ receiverId: owner.userId }).expect(400).expect({ success: false, message: "Receiver not found" });
+      .send({ receiverId: owner.userId }).expect(400).expect({ success: false, code:"BAD_REQUEST", message: "Receiver not found" });
     await request(app).post("/api/messages").set("Authorization", regular)
       .send({ receiverId: owner.userId, content: "Hello" }).expect(400)
-      .expect({ success: false, message: "Receiver not found" });
+      .expect({ success: false, code:"BAD_REQUEST", message: "Receiver not found" });
     await request(app).post("/api/profile/views").set("Authorization", regular)
-      .send({ viewedId: owner.userId }).expect(400).expect({ success: false, message: "Viewed user not found" });
+      .send({ viewedId: owner.userId }).expect(400).expect({ success: false, code:"BAD_REQUEST", message: "Viewed user not found" });
     await expect(createConnection(owner.userId, { receiverId: regularUserId })).rejects.toThrow("Sender not found");
     await expect(sendMessage(owner.userId, { receiverId: regularUserId, content: "Hello" })).rejects.toThrow("Sender not found");
     await expect(signalService.createSignal(owner.userId)).rejects.toThrow("User not found");
