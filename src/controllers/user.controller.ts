@@ -25,7 +25,7 @@ export const updateLocation = async (req: AuthRequest, res: Response, next: Next
     const userId = req.user?.userId
     const data: UpdateLocationInput = req.body
 
-    const result = await userService.updateUserLocation(String(userId), data,req.user?.sessionId,"http",req.user?.sessionVersion)
+    const result = await userService.updateUserLocation(String(userId), data, req.user?.sessionVersion)
 
     return res.status(200).json({
       success: true,
@@ -57,7 +57,7 @@ export const toggleVisibility = async (req: AuthRequest, res: Response, next: Ne
     const userId = req.user?.userId
     const data: ToggleVisibilityInput = req.body
 
-    const result = await userService.toggleVisibility(String(userId), data)
+    const result = await userService.toggleVisibility(String(userId), data, req.user?.sessionVersion)
 
     return res.status(200).json({
       success: true,

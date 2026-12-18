@@ -7,7 +7,7 @@ import logger from "./utils/logger"
 import { config } from "./config/config"
 import { startEventImportScheduler } from "./services/event-import/event-import.scheduler"
 
-import { expirePresence } from "./services/radar-presence.service"
+import { expirePasswordResets } from "./services/password.service"
 
 const httpServer = http.createServer(app)
 
@@ -31,7 +31,9 @@ const startServer = async () => {
     httpServer.listen(config.port, () => {
       logger.info(`Server is running on port ${config.port}`)
       logger.info(`Environment: ${config.env}`)
-      setInterval(()=>void expirePresence().catch(()=>logger.warn("Presence cleanup failed")),15000).unref()
+      setInterval(() => {
+        void expirePasswordResets().catch(() => logger.warn("Password reset cleanup failed"))
+      }, 60_000).unref()
       stopEventImport = startEventImportScheduler()
     })
   } catch (error) {

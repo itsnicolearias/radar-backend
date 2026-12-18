@@ -1,6 +1,7 @@
 import { z } from "zod"
 
 export const updateLocationSchema = z.object({
+  activateRadar: z.boolean().optional(),
   latitude: z.number().min(-90).max(90),
   longitude: z.number().min(-180).max(180),
 })

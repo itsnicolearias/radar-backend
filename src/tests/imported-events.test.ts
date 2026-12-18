@@ -18,7 +18,7 @@ import seedRadar from "../seeders/20261208121500-create-radar-institutional-acco
 import { createConnection } from "../services/connection.service";
 import { sendMessage } from "../services/message.service";
 import signalService from "../services/signal.service";
-import { Event, EventInterest, Profile, sequelize, Signal, Subscription, SubscriptionPlan, User } from "../models";
+import { Connection, Event, EventInterest, Profile, sequelize, Signal, Subscription, SubscriptionPlan, User } from "../models";
 import * as geocoding from "../services/geocoding/geocoding.service";
 import { config } from "../config/config";
 import { generateToken } from "../utils/jwt";
@@ -90,6 +90,7 @@ describe("Official and external event moderation", () => {
     await SubscriptionPlan.schema(schema).sync();
     await Subscription.schema(schema).sync();
     await Signal.schema(schema).sync();
+    await Connection.schema(schema).sync();
     const queryInterface = sequelize.getQueryInterface();
     for (const migration of baseEventMigrations) {
       await migration.up(queryInterface);

@@ -73,6 +73,7 @@ describe("Event API", () => {
     const migrations = [
       users,
       profiles,
+      (await import("../migrations/20250124000003-create-connections-table")).default,
       await import("../migrations/20251031033621-create-events-table"),
       await import("../migrations/20251031033632-create-event-interests-table"),
       await import("../migrations/20251105074503-create-subscription-plans-table"),
@@ -87,7 +88,7 @@ describe("Event API", () => {
     for (const migration of migrations) {
       await migration.up(sequelize.getQueryInterface(), DataTypes);
     }
-    await sequelize.query("ALTER TABLE users ADD COLUMN display_name text, ADD COLUMN is_visible boolean NOT NULL DEFAULT false");
+    await sequelize.query("ALTER TABLE users ADD COLUMN display_name text, ADD COLUMN birth_date timestamptz, ADD COLUMN is_visible boolean NOT NULL DEFAULT false");
     await sequelize.getQueryInterface().addColumn({ tableName: "events", schema }, "category", {
       type: DataTypes.STRING,
     });
@@ -556,8 +557,10 @@ describe("Event API", () => {
     `, { bind: [randomUUID(), owner] });
 
     await sequelize.query("UPDATE users SET is_visible=true,is_verified=true WHERE user_id=$1",{bind:[owner]});
-    await sequelize.query("INSERT INTO radar_presence(user_id,session_id,channel,latitude,longitude) VALUES ($1,'legacy','http',0,0),($2,'legacy','http',0,0.027)",{bind:[owner,visitor]});
     const radarQuery = (radius: number) => request(app).get(radar).set("Authorization", auth(owner)).query({ ...origin, radius });
+    const remoteOrigin = await radarQuery(5000);
+    expect(remoteOrigin.body.data).toMatchObject({ events: [{ eventId: event.eventId }], users: [], signals: [] });
+    await request(app).patch("/api/users/location").set("Authorization", auth(owner)).send(origin).expect(200);
     expect((await radarQuery(2000)).body.data).toEqual({ events: [], users: [], signals: [],total:0 });
     const nearby = await radarQuery(5000);
     expect(nearby.status).toBe(200);

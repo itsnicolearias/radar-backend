@@ -1,31 +1,30 @@
-import { QueryTypes, type Transaction } from "sequelize"
+import { Op, QueryTypes, type Transaction } from "sequelize"
 import boom from "@hapi/boom"
-import { Signal, User, Profile, sequelize } from "../models"
-import { activePresence, presenceParams } from "./radar-presence.service"
+import { Signal, User, Profile, sequelize, Subscription, SubscriptionPlan } from "../models"
+import { discoveryParams, radarAccounts, radarNeighbors } from "./radar-presence.service"
 import { getMaxSearchRadius } from "./subscription-radius.service"
 import { invalidateRadar } from "../config/realtime"
 import type { OpenSignalInput } from "../schemas/signal.schema"
 
-export async function eligibleSignal(
-  signalId: string,
-  userId: string,
-  sessionId?: string,
-  transaction?: Transaction,
-  radius?: number
-) {
+const signalLifetime = 24 * 60 * 60 * 1000
+
+export function signalExpiry(createdAt: Date | string) {
+  return new Date(new Date(createdAt).getTime() + signalLifetime)
+}
+
+const activeSince = () => ({ [Op.gt]: sequelize.literal("statement_timestamp() - interval '24 hours'") })
+
+export async function eligibleSignal(signalId: string, userId: string, transaction?: Transaction, radius?: number) {
   const maximum = await getMaxSearchRadius(userId, transaction)
   if (radius !== undefined && radius > maximum) throw boom.forbidden()
   const [signal] = await sequelize.query<{ senderId: string }>(
-    `${activePresence}
-    SELECT s.sender_id AS "senderId" FROM observer o
-    JOIN live l ON l.user_id<>o.user_id AND ST_DWithin(o.position,l.position,$radius)
-    JOIN signals s ON s.sender_id=l.user_id
+    `${radarNeighbors}
+    SELECT s.sender_id AS "senderId" FROM neighbors n
+    JOIN signals s ON s.sender_id=n.user_id
     WHERE s.signal_id=$signalId
-      AND NOT EXISTS(SELECT 1 FROM connections c WHERE c.status='blocked' AND
-        ((c.sender_id=o.user_id AND c.receiver_id=l.user_id) OR (c.sender_id=l.user_id AND c.receiver_id=o.user_id)))
       AND s.created_at>statement_timestamp()-interval '24 hours'`,
     {
-      bind: { ...presenceParams(userId, sessionId), signalId, radius: radius ?? maximum },
+      bind: { ...discoveryParams(userId), signalId, radius: radius ?? maximum },
       transaction,
       type: QueryTypes.SELECT,
     }
@@ -34,22 +33,56 @@ export async function eligibleSignal(
   return signal.senderId
 }
 
+function serializeSignal(signal: Signal, author: boolean) {
+  const data = signal.toJSON()
+  if (!author) delete data.viewCount
+  return { ...data, expiresAt: signalExpiry(signal.createdAt) }
+}
+
 class SignalService {
-  async createSignal(senderId: string, note?: string, sessionId?: string) {
-    if (!(await User.scope("personal").findByPk(senderId, { attributes: ["userId"] })))
-      throw boom.notFound("User not found")
-    const [live] = await sequelize.query(`${activePresence} SELECT user_id FROM observer`, {
-      bind: presenceParams(senderId, sessionId),
-      type: QueryTypes.SELECT,
+  async createSignal(senderId: string, note?: string) {
+    return sequelize.transaction(async (transaction) => {
+      // Serialize the quota check and insert with changes to this account's visibility.
+      const user = await User.scope("personal").findByPk(senderId, {
+        attributes: ["userId"],
+        transaction,
+        lock: transaction.LOCK.NO_KEY_UPDATE,
+      })
+      if (!user) throw boom.notFound("User not found")
+      const [observer] = await sequelize.query(`${radarAccounts} SELECT user_id FROM observer`, {
+        bind: discoveryParams(senderId),
+        type: QueryTypes.SELECT,
+        transaction,
+      })
+      if (!observer) throw boom.forbidden("Radar visibility and location required")
+      const now = new Date()
+      const subscription = await Subscription.findOne({
+        where: { userId: senderId, status: "active", startDate: { [Op.lte]: now }, endDate: { [Op.gt]: now } },
+        include: [{ model: SubscriptionPlan, as: "Plan", attributes: ["name"], where: { isActive: true } }],
+        order: [
+          ["startDate", "DESC"],
+          ["subscriptionId", "ASC"],
+        ],
+        transaction,
+      })
+      if (!subscription) throw boom.forbidden("No active subscription found")
+      if (
+        subscription.Plan.name === "Free" &&
+        (await Signal.count({
+          where: { senderId, createdAt: activeSince() },
+          transaction,
+        }))
+      )
+        throw boom.tooManyRequests("Free plan users can only send 1 signal every 24 hours")
+      const signal = await Signal.create({ senderId, note }, { transaction })
+      transaction.afterCommit(invalidateRadar)
+      return serializeSignal(signal, true)
     })
-    if (!live) throw boom.forbidden("Live radar presence required")
-    const signal = await Signal.create({ senderId, note })
-    invalidateRadar()
-    return signal
   }
 
-  async getSignalById(signalId: string, viewerId: string, sessionId?: string) {
-    const signal = await Signal.findByPk(signalId, {
+  async getSignalById(signalId: string, viewerId: string) {
+    const signal = await Signal.findOne({
+      where: { signalId, createdAt: activeSince() },
       include: [
         {
           model: User,
@@ -61,24 +94,21 @@ class SignalService {
       ],
     })
     if (!signal) throw boom.notFound("Signal not found")
-    if (signal.senderId === viewerId) return signal
-    await eligibleSignal(signalId, viewerId, sessionId)
-    const data = signal.toJSON()
-    delete data.viewCount
-    return data
+    const author = signal.senderId === viewerId
+    if (!author) await eligibleSignal(signalId, viewerId)
+    return serializeSignal(signal, author)
   }
 
-  async registerSignalView(
-    signalId: string,
-    viewerId: string,
-    { openingId, position }: OpenSignalInput,
-    sessionId?: string
-  ) {
+  async registerSignalView(signalId: string, viewerId: string, { openingId, position }: OpenSignalInput) {
     return sequelize.transaction(async (transaction) => {
-      const signal = await Signal.findByPk(signalId, { transaction, lock: transaction.LOCK.UPDATE })
+      const signal = await Signal.findOne({
+        where: { signalId, createdAt: activeSince() },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      })
       if (!signal) throw boom.notFound("Signal not found")
       if (signal.senderId === viewerId) return
-      await eligibleSignal(signalId, viewerId, sessionId, transaction, position?.radius)
+      await eligibleSignal(signalId, viewerId, transaction, position?.radius)
       const [opening] = await sequelize.query(
         `INSERT INTO signal_openings(signal_id,viewer_id,opening_id)
         VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING opening_id`,

@@ -11,7 +11,7 @@ A social networking backend API built with Node.js, TypeScript, Express, Sequeli
 - Connection requests (friend system)
 - Real-time messaging with Socket.io
 - Notifications system
-- Location tracking
+- Nearby discovery using a visible account’s last authorized position, including after logout. Invisible mode hides the account and its signals across devices.
 - AWS S3 integration for file uploads
 - Cloudinary profile image storage (selectable with `IMAGE_STORAGE_PROVIDER`)
 - Email notifications with Nodemailer

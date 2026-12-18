@@ -25,6 +25,8 @@ export async function phase1Fixtures(password: string) {
           displayName,
           passwordHash,
           isVisible: true,
+          lastLatitude: center.latitude + i * 0.001,
+          lastLongitude: center.longitude,
           isVerified: true,
           invisibleMode: false,
           onboardingCompletedAt: new Date(),
@@ -37,11 +39,6 @@ export async function phase1Fixtures(password: string) {
       await Subscription.create(
         { userId, planId: free.subscriptionPlanId, status: "active", startDate: time(-1), endDate: time(720) },
         { transaction }
-      )
-      await sequelize.query(
-        `INSERT INTO radar_presence(user_id,session_id,channel,latitude,longitude)
-        VALUES($1,'fixture','http',$2,$3)`,
-        { bind: [userId, center.latitude + i * 0.001, center.longitude], transaction }
       )
     }
     const [sol, luna, mar] = accounts

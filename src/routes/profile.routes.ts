@@ -28,9 +28,11 @@ const router = Router()
  *                 success:
  *                   type: boolean
  *                 data:
- *                   type: array
- *                   items:
- *                     $ref: '#/components/schemas/Profile'
+ *                   allOf:
+ *                     - $ref: '#/components/schemas/Profile'
+ *                     - type: object
+ *                       properties:
+ *                         User: { $ref: '#/components/schemas/User' }
  *       401:
  *         description: Unauthorized
  */
@@ -40,7 +42,8 @@ router.get("/", authenticate, profileController.getProfile)
  * @swagger
  * /api/profile:
  *   patch:
- *     summary: update my profile
+ *     summary: Update my profile
+ *     description: Confirm the nickname in User.displayName (1 to 50 characters after trimming). Saving a nickname does not activate Radar.
  *     tags: [Settings]
  *     security:
  *       - bearerAuth: []
@@ -70,10 +73,8 @@ router.get("/", authenticate, profileController.getProfile)
  *                 data:
  *                   type: object
  *                   properties:
- *                     connection:
- *                       $ref: '#/components/schemas/Profile'
- *                     token:
- *                       type: string
+ *                     Profile: { $ref: '#/components/schemas/Profile' }
+ *                     User: { $ref: '#/components/schemas/User' }
  *       401:
  *         description: Invalid credentials
  *         content:

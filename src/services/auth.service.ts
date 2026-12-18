@@ -226,7 +226,6 @@ export const verifyEmail = async (token: string): Promise<IVerifyEmailResponse> 
     await user.update({
       isVerified: true,
       emailVerificationToken: null,
-      isVisible: Boolean(user.displayName?.trim()) && !user.invisibleMode && user.isVisible,
     })
     publishRadarPresence(previous, radarPresence(user))
 

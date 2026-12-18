@@ -1,8 +1,9 @@
-import { notFound, validationError } from "../utils/errors"
+import { forbidden, notFound, unauthorized, validationError } from "../utils/errors"
 import type { Transaction } from "sequelize"
 import { sequelize } from "../models"
-import { renewPresence, revokePresence, publishRadarPresence, radarPresence } from "./radar-presence.service"
+import { canParticipateInRadar, publishRadarPresence, radarPresence } from "./radar-presence.service"
 import type { UpdateLocationInput, UpdateUserInput, ToggleVisibilityInput } from "../schemas/user.schema"
+import { invalidateRadar } from "../config/realtime"
 import Profile from "../models/profile.model"
 import User from "../models/user.model"
 import type { IUserResponse } from "../interfaces/user.interface"
@@ -35,16 +36,22 @@ export const getUserById = async (userId: string): Promise<IUserResponse> => {
   return { ...user.get({ plain: true }), isVisible: radarPresence(user).visible } as IUserResponse
 }
 
-export function updateUserLocation(
-  userId: string,
-  data: UpdateLocationInput,
-  sessionId?: string,
-  channel?: string,
-  version?: number
-) {
+export function updateUserLocation(userId: string, data: UpdateLocationInput, version = 0) {
   return sequelize.transaction(async (transaction) => {
+    // A late GPS fix must recheck the preference and credentials under the same lock as hiding.
     const user = await getUserForUpdate(userId, transaction)
-    return renewPresence(user, data, transaction, sessionId, channel, version)
+    if (user.sessionVersion !== version) throw unauthorized()
+    if (!canParticipateInRadar(user) || user.invisibleMode || (!user.isVisible && !data.activateRadar)) {
+      throw forbidden("Radar visibility required")
+    }
+    if (!user.displayName?.trim()) throw validationError("Confirm a display name first")
+    const { latitude, longitude } = data
+    await user.update(
+      { lastLatitude: latitude, lastLongitude: longitude, ...(data.activateRadar && { isVisible: true }) },
+      { transaction, logging: false }
+    )
+    transaction.afterCommit(invalidateRadar)
+    return { userId, isVisible: user.isVisible, invisibleMode: user.invisibleMode }
   })
 }
 
@@ -69,17 +76,10 @@ export async function getUserForUpdate(userId: string, transaction: Transaction)
 
 export async function updateRadarUser(user: User, data: UpdateUserInput, transaction: Transaction) {
   const previous = radarPresence(user)
-  const firstDisplayName = !user.displayName?.trim() && Boolean(data.displayName?.trim())
-  const invisibleMode = data.invisibleMode ?? user.invisibleMode
-  const willHaveDisplayName = Boolean((data.displayName ?? user.displayName)?.trim())
-  let isVisible = user.isVisible
-  if (data.invisibleMode !== undefined || firstDisplayName) {
-    isVisible = willHaveDisplayName && !invisibleMode
-  }
-
-  if (!isVisible) await revokePresence(user.userId, undefined, undefined, transaction)
+  // Legacy profile forms can still request hiding. Only the visibility action may undo it.
+  const hide = data.invisibleMode === true
   await user.update(
-    { ...data, invisibleMode, isVisible },
+    { ...data, invisibleMode: hide || user.invisibleMode, isVisible: !hide && user.isVisible },
     {
       fields: ["firstName", "lastName", "displayName", "birthDate", "invisibleMode", "isVisible"],
       transaction,
@@ -107,11 +107,15 @@ export function updateUser(userId: string, data: UpdateUserInput) {
   })
 }
 
-export function toggleVisibility(userId: string, data: ToggleVisibilityInput) {
+export function toggleVisibility(userId: string, data: ToggleVisibilityInput, version = 0) {
   return sequelize.transaction(async (transaction) => {
     const user = await getUserForUpdate(userId, transaction)
-    await updateRadarUser(user, { invisibleMode: !data.isVisible }, transaction)
-    return { userId: user.userId, isVisible: radarPresence(user).visible }
+    if (user.sessionVersion !== version) throw unauthorized()
+    if (data.isVisible && !canParticipateInRadar(user)) throw forbidden("Verification required")
+    if (data.isVisible && !user.displayName?.trim()) throw validationError("Confirm a display name first")
+    await user.update({ invisibleMode: !data.isVisible, isVisible: data.isVisible }, { transaction })
+    transaction.afterCommit(invalidateRadar)
+    return { userId, isVisible: user.isVisible, invisibleMode: user.invisibleMode }
   })
 }
 

@@ -13,7 +13,7 @@ export const sendMessage = async (req: AuthRequest, res: Response, next: NextFun
     const data: SendMessageInput = req.body;
     const sender = req.user!;
 
-    const message = await messageService.sendMessage(sender.userId, data,sender.sessionId);
+    const message = await messageService.sendMessage(sender.userId, data);
 
     emitNewMessage(message);
     res.status(201).json({

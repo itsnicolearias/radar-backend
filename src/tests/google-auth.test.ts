@@ -133,6 +133,7 @@ it("requires consent and missing names before creating an account or issuing a J
   const { user, token: session, isNewUser } = signup.body.data
   expect(isNewUser).toBe(true)
   expect(user).toMatchObject({ firstName: "Ada", lastName: "Smith", email, isVerified: true,
+    displayName: null, onboardingCompletedAt: null, isVisible: false, invisibleMode: false,
     radarInvitePending: true, username: expect.stringMatching(/^[a-z]+-\d+$/) })
   expect(verifyToken(session)).toMatchObject({ userId: user.userId, email })
   expect(verifyToken(session)).not.toHaveProperty("googleId")
@@ -143,10 +144,17 @@ it("requires consent and missing names before creating an account or issuing a J
   expect(await Subscription.findOne()).toMatchObject({ userId: user.userId, status: "active" })
   expect(sendVerificationEmail).not.toHaveBeenCalled()
   await login().expect(400)
+  const header = { Authorization: `Bearer ${session}` }
+  await request(app).patch("/api/profile").set(header).send({ User: { displayName: user.username } }).expect(200)
+  await request(app).patch("/api/users/location").set(header).send({ latitude: 0, longitude: 0, activateRadar: true }).expect(200)
+  const completed = await request(app).patch("/api/users/onboarding/complete").set(header).expect(200)
+  const owner = { username: user.username, displayName: user.username, isVisible: true, invisibleMode: false,
+    onboardingCompletedAt: completed.body.data.onboardingCompletedAt }
   const again = await request(app).post(route).send({ idToken: token({ email: "changed@gmail.com" }) }).expect(200)
-  expect(again.body.data).toMatchObject({ isNewUser: false, user: { userId: user.userId, email } })
+  expect(again.body.data).toMatchObject({ isNewUser: false, user: { userId: user.userId, email, ...owner } })
   for (const path of ["/api/users", "/api/profile"]) {
     const response = await request(app).get(path).set("Authorization", `Bearer ${session}`).expect(200)
+    expect(response.body.data.User ?? response.body.data).toMatchObject(owner)
     expect(response.text).not.toMatch(/google_?id|google-subject|passwordHash|emailVerificationToken/i)
   }
   expect(signup.text + again.text).not.toMatch(/google_?id|google-subject|passwordHash|emailVerificationToken/i)

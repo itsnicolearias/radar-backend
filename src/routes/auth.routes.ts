@@ -12,18 +12,12 @@ import { tooManyRequests } from "@hapi/boom"
 
 import { authenticate, type AuthRequest } from "../middlewares/auth.middleware"
 import { disconnectSession } from "../config/realtime"
-import { revokePresence } from "../services/radar-presence.service"
 
 const router = Router()
-router.post("/logout", authenticate, async (req: AuthRequest, res, next) => {
-  try {
-    const { userId, sessionId = "legacy" } = req.user!
-    disconnectSession(userId, sessionId)
-    await revokePresence(userId, sessionId)
-    res.sendStatus(204)
-  } catch (error) {
-    next(error)
-  }
+router.post("/logout", authenticate, (req: AuthRequest, res) => {
+  const { userId, sessionId = "legacy" } = req.user!
+  disconnectSession(userId, sessionId)
+  res.sendStatus(204)
 })
 const resetOriginLimit = rateLimit({
   windowMs: 900000,

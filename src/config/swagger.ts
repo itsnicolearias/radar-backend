@@ -75,7 +75,9 @@ const options: swaggerJsdoc.Options = {
               type: "boolean",
             },
             onboardingCompletedAt: {type:"string",format:"date-time",nullable:true},
-            displayName:{type:"string",nullable:true},
+            username: { type: "string", readOnly: true },
+            isVisible: { type: "boolean", readOnly: true },
+            displayName: { type: "string", nullable: true, minLength: 1, maxLength: 50 },
             createdAt: {
               type: "string",
               format: "date-time",

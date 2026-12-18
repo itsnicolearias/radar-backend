@@ -3,6 +3,9 @@ import type { Client } from "pg"
 import type { Model, ModelStatic } from "sequelize"
 import { sequelize, SubscriptionPlan } from "../models"
 import agenda from "../migrations/20261214110000-agenda"
+import discovery from "../migrations/20261210120000-add-radar-discovery-preferences"
+import views from "../migrations/20261210121000-count-signal-views"
+import persistentRadar from "../migrations/20261218120000-persistent-radar"
 import accounts from "../migrations/20261214111000-account-presence"
 
 const schema = `integration_${randomUUID().replace(/-/g, "")}`
@@ -17,8 +20,13 @@ export const beforeAll = async () => {
   for (const model of models.reverse() as ModelStatic<Model>[]) await model.schema(schema).sync()
   await sequelize.query("ALTER TABLE users DROP COLUMN session_version,DROP COLUMN onboarding_completed_at")
   await sequelize.query("ALTER TABLE events DROP COLUMN event_type,DROP COLUMN zone")
+  await sequelize.query("ALTER TABLE users DROP COLUMN username, DROP COLUMN radar_invite_pending")
+  await sequelize.query("ALTER TABLE signals DROP COLUMN view_count")
+  await discovery.up(sequelize.getQueryInterface())
+  await views.up(sequelize.getQueryInterface())
   await agenda.up(sequelize.getQueryInterface())
   await accounts.up(sequelize.getQueryInterface())
+  await persistentRadar.up(sequelize.getQueryInterface())
   await SubscriptionPlan.create({
     name: "Free",
     price: 0,

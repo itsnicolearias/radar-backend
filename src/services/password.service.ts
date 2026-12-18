@@ -10,6 +10,10 @@ import { sendPasswordEmail } from "./email.service"
 
 const digest = (value: string) => createHash("sha256").update(value).digest("hex")
 
+export async function expirePasswordResets() {
+  await sequelize.query("DELETE FROM password_resets WHERE expires_at<=now()")
+}
+
 export async function requestReset(email: string) {
   const token = randomBytes(32).toString("hex")
   const origin = new URL(config.clientUrl)
@@ -59,7 +63,6 @@ export async function resetPassword(token: string, password: string) {
     )
     if (!consumed.length) throw invalid()
     await account.update({ passwordHash, sessionVersion: account.sessionVersion + 1 }, { transaction })
-    await sequelize.query("DELETE FROM radar_presence WHERE user_id=$1", { bind: [account.userId], transaction })
     return account
   })
   disconnectAccount(user.userId)

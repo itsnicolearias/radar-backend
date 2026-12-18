@@ -3,7 +3,6 @@ import { Server as SocketIOServer } from "socket.io"
 import type { Server as HTTPServer } from "http"
 import { verifyPersonalToken } from "../middlewares/auth.middleware"
 import { toggleVisibility, updateUserLocation } from "../services/user.service"
-import { revokePresence } from "../services/radar-presence.service"
 import { assertSearchRadius } from "../services/subscription-radius.service"
 import { geoQuerySchema } from "../schemas/geo.schema"
 import { toggleVisibilitySchema, updateLocationSchema } from "../schemas/user.schema"
@@ -109,11 +108,14 @@ export const initializeSocket = (httpServer: HTTPServer): SocketIOServer => {
 
     socket.on("update-location", (payload: unknown, ack?: (_ok: boolean) => void) => {
       const { success, data } = updateLocationSchema.safeParse(payload)
-      if (!success) return
+      if (!success) {
+        if (typeof ack === "function") ack(false)
+        return
+      }
       locationWrite = locationWrite
         .then(async () => {
           if (!socket.connected) return
-          await updateUserLocation(userId, data, sessionId, socket.id, socket.user.sessionVersion)
+          await updateUserLocation(userId, data, socket.user.sessionVersion)
           if (typeof ack === "function") ack(true)
         })
         .catch(() => {
@@ -125,7 +127,7 @@ export const initializeSocket = (httpServer: HTTPServer): SocketIOServer => {
       const { success, data } = toggleVisibilitySchema.safeParse(payload)
       if (!success) return
       try {
-        const visibility = await toggleVisibility(userId, data)
+        const visibility = await toggleVisibility(userId, data, socket.user.sessionVersion)
         socket.emit("visibility-updated", { ...visibility, timestamp: new Date() })
       } catch (error) {
         logger.error("Error toggling visibility", error)
@@ -137,7 +139,7 @@ export const initializeSocket = (httpServer: HTTPServer): SocketIOServer => {
         const input = sendMessageSchema.safeParse(data)
         if (!input.success) throw validationError(input.error.issues.map(({ message }) => message).join(", "))
 
-        const message = await sendMessage(userId, input.data, sessionId)
+        const message = await sendMessage(userId, input.data)
         emitNewMessage(message, io)
         if (typeof ack === "function") ack({ success: true, data: message })
       } catch (error) {
@@ -193,14 +195,11 @@ export const initializeSocket = (httpServer: HTTPServer): SocketIOServer => {
     socket.on("disconnect", () => {
       logger.info(`User disconnected: ${userId}`)
       if (userSockets.get(userId) === socket.id) userSockets.delete(userId)
-      void locationWrite
-        .then(() => revokePresence(userId, sessionId, socket.id))
-        .catch(() => logger.warn("Presence cleanup failed"))
     })
 
     socket.on("nearby:fetch", async ({ lat, lng, radius }: { lat: number; lng: number; radius: number }) => {
       try {
-        const data = await getNearbyAll(userId, { latitude: lat, longitude: lng, radius }, sessionId)
+        const data = await getNearbyAll(userId, { latitude: lat, longitude: lng, radius })
         socket.emit("nearby:update", data)
       } catch {
         logger.error("Error fetching nearby data")

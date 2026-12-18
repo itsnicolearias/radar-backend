@@ -47,7 +47,7 @@ async function finishProfile(user: User) {
   await request(app).patch("/api/users").set("Authorization", auth(user))
     .send({ displayName: user.firstName }).expect(200);
   await request(app).patch("/api/users/location").set("Authorization", auth(user))
-    .send({ latitude: origin.latitude, longitude: origin.longitude }).expect(user.isVerified || process.env[flag]==="true"?200:403);
+    .send({ latitude: origin.latitude, longitude: origin.longitude, activateRadar: true }).expect(user.isVerified || process.env[flag]==="true"?200:403);
   await user.reload();
 }
 
@@ -141,6 +141,7 @@ it("preserves visibility and distance filters and restores the previous policy w
   expect((await nearby(pending)).body.data.users).toEqual([]);
   const newPending = await createUser(false);
   await finishProfile(newPending);
+  expect(newPending).toMatchObject({ isVisible: false, lastLatitude: null, lastLongitude: null })
   expect((await nearby(newPending)).body.data.users).toEqual([]);
 
   delete process.env[flag];

@@ -9,7 +9,7 @@ const router = Router()
  * /api/radar/nearby:
  *   get:
  *     summary: Get nearby users, events, and signals
- *     description: People and signals require current session presence. Events use the requested coordinates. Sort all markers by rank and overlay signals on their senders. Events are visible from exactly 24 hours before the start until the end. Public events and the organizer's own private events are ordered by distance and event ID.
+ *     description: People and signals use the visible observer's last authorized account position, regardless of its age. Only signals expire after 24 hours. Events use the requested coordinates. Sort all markers by rank and overlay signals on their senders. Events are visible from exactly 24 hours before the start until the end. Public events and the organizer's own private events are ordered by distance and event ID.
  *     tags: [Radar]
  *     security:
  *       - bearerAuth: []
@@ -19,13 +19,13 @@ const router = Router()
  *         required: true
  *         schema:
  *           type: number
- *         description: Current latitude
+ *         description: Event search latitude
  *       - in: query
  *         name: longitude
  *         required: true
  *         schema:
  *           type: number
- *         description: Current longitude
+ *         description: Event search longitude
  *       - in: query
  *         name: radius
  *         schema:

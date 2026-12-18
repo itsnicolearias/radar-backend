@@ -13,6 +13,10 @@ import { geoQuerySchema } from './geo.schema';
  *         viewCount: { type: integer, minimum: 0, description: Only returned to the signal author }
  *         note: { type: string, nullable: true }
  *         createdAt: { type: string, format: date-time }
+ *         expiresAt: { type: string, format: date-time, description: Exactly 24 hours after creation }
+ *         rank: { type: integer, minimum: 1, description: Same rank as the sender in nearby results }
+ *         sector: { $ref: '#/components/schemas/RadarUser/properties/sector' }
+ *         distanceBand: { $ref: '#/components/schemas/RadarUser/properties/distanceBand' }
  *         Sender:
  *           type: object
  *           properties:

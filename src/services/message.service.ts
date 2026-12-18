@@ -15,11 +15,7 @@ import { NotificationType } from "../interfaces/notification.interface"
 
 import { publicUserContext, publicUserInclude, serializeParticipant } from "./user-directory.service"
 
-export const sendMessage = async (
-  senderId: string,
-  data: SendMessageInput,
-  sessionId?: string
-): Promise<IMessageResponse> => {
+export const sendMessage = async (senderId: string, data: SendMessageInput): Promise<IMessageResponse> => {
   const sender = await User.scope("personal").findByPk(senderId, { include: "Profile" })
   if (!sender) {
     throw badRequest("Sender not found")
@@ -38,7 +34,7 @@ export const sendMessage = async (
     if (data.signalId) {
       // Serialize replies per sender while allowing KEY SHARE for the receiver FK in a concurrent reply.
       await User.findByPk(senderId, { attributes: ["userId"], transaction, lock: transaction.LOCK.NO_KEY_UPDATE })
-      const author = await eligibleSignal(data.signalId, senderId, sessionId, transaction)
+      const author = await eligibleSignal(data.signalId, senderId, transaction)
       if (author !== receiver.userId) throw forbidden("Only the author can receive a reply")
       const replies = await Message.count({
         transaction,

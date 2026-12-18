@@ -1,7 +1,6 @@
 import { Router } from 'express';
 import SignalController from '../controllers/signal.controller';
 import { authenticate } from '../middlewares/auth.middleware';
-import { checkPlanLimits } from '../middlewares/plan.middleware';
 import { validate } from '../middlewares/validation.middleware';
 import { sendSignalSchema } from '../schemas/signal.schema';
 
@@ -27,6 +26,9 @@ const router = Router();
  *     responses:
  *       201:
  *         description: Signal sent successfully
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Signal' }
  *       401:
  *         description: Unauthorized
  *       403:
@@ -37,7 +39,6 @@ const router = Router();
 router.post(
   '/send',
   authenticate,
-  checkPlanLimits('signal'),
   validate(sendSignalSchema),
   SignalController.sendSignal
 );

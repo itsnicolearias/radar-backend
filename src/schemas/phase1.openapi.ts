@@ -8,7 +8,7 @@
  *         userId: { type: string, format: uuid }
  *         displayName: { type: string, nullable: true }
  *         rank: { type: integer, minimum: 1 }
- *         expiresAt: { type: string, format: date-time }
+ *         username: { type: string }
  *         distanceBand:
  *           type: object
  *           properties:
@@ -127,9 +127,10 @@
  *       200: { description: Reviewed }
  * /api/users/location:
  *   delete:
- *     summary: Revoke this session's radar presence
+ *     deprecated: true
+ *     summary: Legacy session cleanup. Leaves account visibility and location unchanged.
  *     responses:
- *       204: { description: Presence removed }
+ *       204: { description: No change to the account }
  * /api/users/onboarding/complete:
  *   patch:
  *     summary: Finish onboarding with or without location
@@ -138,7 +139,7 @@
  *       422: { description: Missing display name }
  * /api/auth/logout:
  *   post:
- *     summary: Disconnect this session and remove presence. Discard the bearer token on the client.
+ *     summary: Disconnect this session's sockets. Discard the bearer token on the client. Radar visibility persists.
  *     responses:
  *       204: { description: Session disconnected }
  * /api/auth/forgot-password:

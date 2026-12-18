@@ -17,9 +17,6 @@ export const config = {
   port: Number.parseInt(process.env.PORT!),
   url: process.env.URL || `http://localhost:${process.env.PORT}`,
 
-  presenceTtlSeconds: positiveEnvInteger(process.env.RADAR_PRESENCE_TTL_SECONDS,300,3600),
-  presenceRenewSeconds: positiveEnvInteger(process.env.RADAR_PRESENCE_RENEW_SECONDS,60,1800),
-
   // Database
   dbUrl: process.env.DATABASE_URL || "",
   dbTestUrl: process.env.DATABASE_TEST_URL || "",
