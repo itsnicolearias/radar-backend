@@ -70,14 +70,17 @@ const options: swaggerJsdoc.Options = {
             isVerified: {
               type: "boolean",
             },
+            username: { type: "string", nullable: true, readOnly: true },
+            displayName: { type: "string", minLength: 1, maxLength: 50, nullable: true },
+            isVisible: { type: "boolean", readOnly: true },
             invisibleMode: {
               type: "boolean",
             },
             lastLatitude: {
-              type: "integer",
+              type: "number", nullable: true, readOnly: true,
             },
             lastLongitude: {
-              type: "integer",
+              type: "number", nullable: true, readOnly: true,
             },
             createdAt: {
               type: "string",

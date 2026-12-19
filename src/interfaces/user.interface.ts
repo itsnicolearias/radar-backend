@@ -24,6 +24,8 @@ export interface IUserResponse {
 }
 
 export interface IUpdateLocationResponse {
+  isVisible: boolean
+  invisibleMode: boolean
   userId: string
   latitude: number | null
   longitude: number | null

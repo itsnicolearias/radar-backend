@@ -69,18 +69,6 @@ describe.skip('Auth Endpoints', () => {
     })
   })
 
-  describe("POST /api/auth/login", () => {
-    beforeEach(async () => {
-      const userData = {
-        firstName: "John",
-        lastName: "Doe",
-        email: "john.doe@example.com",
-        password: "SecurePass123!",
-      }
-      await request(app).post("/api/auth/register").send(userData)
-    })
-  });
-
   describe('POST /api/auth/resend-verification', () => {
     beforeEach(async () => {
       const userData = {
@@ -143,11 +131,22 @@ describe.skip('Auth Endpoints', () => {
     });
   });
 
-  it('should login successfully with correct credentials', async () => {
-    const loginData = {
-      email: 'john.doe@example.com',
-      password: 'SecurePass123!',
-    };
+  describe("POST /api/auth/login", () => {
+    beforeEach(async () => {
+      const userData = {
+        firstName: "John",
+        lastName: "Doe",
+        email: "john.doe@example.com",
+        password: "SecurePass123!",
+      }
+      await request(app).post("/api/auth/register").send(userData)
+    })
+
+    it('should login successfully with correct credentials', async () => {
+      const loginData = {
+        email: 'john.doe@example.com',
+        password: 'SecurePass123!',
+      };
 
       const response = await request(app).post("/api/auth/login").send(loginData).expect(200)
 
@@ -155,6 +154,7 @@ describe.skip('Auth Endpoints', () => {
       expect(response.body.data).toHaveProperty("user")
       expect(response.body.data).toHaveProperty("token")
       expect(response.body.data.user.email).toBe(loginData.email)
+      expect(response.body.data.user).toMatchObject({ isVisible: false, invisibleMode: false })
     })
 
     it("should fail with incorrect password", async () => {
@@ -179,3 +179,4 @@ describe.skip('Auth Endpoints', () => {
       expect(response.body.success).toBe(false)
     })
   })
+})

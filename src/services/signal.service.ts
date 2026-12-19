@@ -9,10 +9,11 @@ import type { GeoQueryInput } from '../schemas/geo.schema';
 import type { OpenSignalInput } from '../schemas/signal.schema';
 import { getMaxSearchRadius } from './subscription-radius.service';
 import { radarPresence } from './radar-presence.service';
+import { publicProximity, radarPoints, type Proximity } from './radar-proximity';
 
 const SIGNAL_LIFETIME = 24 * 60 * 60 * 1000;
 
-function forViewer(signal: ISignalResponse, viewerId: string) {
+function forViewer<T extends ISignalResponse>(signal: T, viewerId: string) {
   if (signal.senderId === viewerId) return signal;
   const visible = { ...signal };
   delete visible.viewCount;
@@ -20,7 +21,7 @@ function forViewer(signal: ISignalResponse, viewerId: string) {
 }
 
 class SignalService {
-  async getNearbySignals(viewerId: string, { latitude, longitude, radius }: GeoQueryInput): Promise<ISignalResponse[]> {
+  async getNearbySignals(viewerId: string, { latitude, longitude, radius }: GeoQueryInput): Promise<(ISignalResponse & Proximity)[]> {
     try {
       const twentyFourHoursAgo = new Date(Date.now() - SIGNAL_LIFETIME).toISOString();
 
@@ -31,10 +32,9 @@ class SignalService {
           s.note AS "note",
           s.view_count AS "viewCount",
           s.created_at AS "createdAt",
-          ST_Distance(
-            ST_MakePoint(:lng, :lat)::geography,
-            ST_MakePoint(u.last_longitude, u.last_latitude)::geography
-          ) AS "distance",
+          ST_Distance(${radarPoints.origin}, ${radarPoints.user}) AS meters,
+          ST_Azimuth(${radarPoints.origin}, ${radarPoints.user}) AS azimuth,
+          p.show_location AS "showLocation",
           u.user_id AS "Sender.userId",
           u.display_name AS "Sender.displayName",
           p.photo_url AS "Sender.Profile.photoUrl"
@@ -51,15 +51,13 @@ class SignalService {
           AND (:allowUnverified OR u.is_verified IS TRUE)
           AND u.is_visible IS TRUE AND u.invisible_mode IS FALSE
           AND u.last_latitude BETWEEN -90 AND 90 AND u.last_longitude BETWEEN -180 AND 180
-          AND ST_DWithin(
-          ST_MakePoint(:lng, :lat)::geography,
-          ST_MakePoint(u.last_longitude, u.last_latitude)::geography,
-          :radius
-        )
+          AND ST_DWithin(${radarPoints.origin}, ${radarPoints.user}, :radius)
         ORDER BY s.created_at DESC
         LIMIT 50`;
 
-      const signals = await sequelize.query<ISignalResponse>(sql, {
+      const signals = await sequelize.query<ISignalResponse & {
+        meters: number; azimuth: number | null; showLocation: boolean;
+      }>(sql, {
         replacements: {
           lng: longitude,
           lat: latitude,
@@ -71,7 +69,10 @@ class SignalService {
         nest: true,
       });
 
-      return signals.map(signal => forViewer(signal, viewerId));
+      return signals.map(({ meters, azimuth, showLocation, ...signal }) => ({
+        ...forViewer(signal, viewerId),
+        ...publicProximity(meters, azimuth, showLocation),
+      }));
     } catch (error) {
       throw badRequest(error);
     }
@@ -144,8 +145,7 @@ class SignalService {
           AND (:allowUnverified OR is_verified IS TRUE)
           AND is_visible IS TRUE AND invisible_mode IS FALSE
           AND last_latitude BETWEEN -90 AND 90 AND last_longitude BETWEEN -180 AND 180
-          AND ST_DWithin(ST_MakePoint(last_longitude, last_latitude)::geography,
-                         ST_MakePoint(:longitude, :latitude)::geography, :radius)
+          AND ST_DWithin(${radarPoints.user}, ${radarPoints.current}, :radius)
         FOR SHARE
       `, {
         type: QueryTypes.SELECT,

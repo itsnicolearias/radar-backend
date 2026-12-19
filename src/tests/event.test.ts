@@ -560,8 +560,8 @@ describe("Event API", () => {
     expect(nearby.status).toBe(200);
     expect(nearby.body.data).toMatchObject({
       events: [{ eventId: event.eventId, distance: expect.any(Number) }],
-      users: [{ userId: visitor, lastLatitude: 0, lastLongitude: 0.027, distance: expect.any(Number) }],
-      signals: [{ senderId: visitor, distance: expect.any(Number) }],
+      users: [{ userId: visitor, distanceBand: "1_5km", sector: "E" }],
+      signals: [{ senderId: visitor, distanceBand: "1_5km", sector: "E" }],
     });
     expect((await radarQuery(10_000)).status).toBe(200);
     expect((await radarQuery(10_001)).status).toBe(403);

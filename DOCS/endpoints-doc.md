@@ -18,10 +18,11 @@ This document provides a comprehensive reference for all the API endpoints, incl
       "lastName": "string",
       "email": "string",
       "isVerified": "boolean",
+      "isVisible": "boolean",
+      "invisibleMode": "boolean",
+      "username": "string | null",
       "displayName": "string | null",
-      "birthDate": "Date | null",
-      "lastLatitude": "",
-      "lastLongitude": ""
+      "birthDate": "Date | null"
     }
   }
   ```
@@ -40,6 +41,9 @@ This document provides a comprehensive reference for all the API endpoints, incl
       "lastName": "string",
       "email": "string",
       "isVerified": "boolean",
+      "isVisible": "boolean",
+      "invisibleMode": "boolean",
+      "username": "string | null",
       "displayName": "string | null",
       "birthDate": "Date | null",
       "lastLatitude": "",
@@ -516,7 +520,7 @@ This document provides a comprehensive reference for all the API endpoints, incl
 
 ### GET /nearby
 
-- **Description:** Get nearby users, events, and signals from the requested location. See [BE-02](BE-02-visibilidad-eventos.md) for event visibility and plan limits.
+- **Description:** People and signals use [approximate proximity](radar-privacy.md). Event locations retain precise coordinates. See [BE-02](BE-02-visibilidad-eventos.md) for event visibility and plan limits.
 - **Request Query:** `latitude: number`, `longitude: number`, `radius?: number` (meters, default 1000)
 - **Response Type:** `IRadarNearbyResponse`
   ```json
@@ -524,16 +528,10 @@ This document provides a comprehensive reference for all the API endpoints, incl
     "users": [
       {
         "userId": "string",
-        "firstName": "string",
-        "lastName": "string",
-        "email": "string",
+        "username": "string | null",
         "displayName": "string | null",
-        "birthDate": "Date | null",
-        "isVerified": "boolean",
-        "lastLatitude": "number | null",
-        "lastLongitude": "number | null",
-        "lastSeenAt": "Date | null",
-        "distance": "number",
+        "distanceBand": "1_5km",
+        "sector": "NE",
         "Profile": {
           "photoUrl": "string | null",
           "bio": "string | null",
@@ -549,8 +547,8 @@ This document provides a comprehensive reference for all the API endpoints, incl
         "senderId": "string",
         "note": "string | null",
         "createdAt": "Date",
-        "updatedAt": "Date",
-        "distance": "number"
+        "distanceBand": "1_5km",
+        "sector": "NE"
       }
     ]
   }
@@ -569,8 +567,7 @@ This document provides a comprehensive reference for all the API endpoints, incl
     "senderId": "string",
     "note": "string | null",
     "createdAt": "Date",
-    "updatedAt": "Date",
-    "distance": "number"
+    "updatedAt": "Date"
   }
   ```
 
@@ -644,13 +641,15 @@ This document provides a comprehensive reference for all the API endpoints, incl
 ### PATCH /location
 
 - **Description:** Update user location
-- **Request Body:** `UpdateLocationInput`
+- **Request Body:** `latitude`, `longitude` and optional `activateRadar` and `noticeVersion`. See [activation and errors](radar-privacy.md).
 - **Response Type:** `IUpdateLocationResponse`
   ```json
   {
     "userId": "string",
     "latitude": "number | null",
     "longitude": "number | null",
+    "isVisible": "boolean",
+    "invisibleMode": "boolean",
     "lastSeenAt": "Date"
   }
   ```

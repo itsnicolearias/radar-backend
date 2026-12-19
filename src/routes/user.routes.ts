@@ -79,11 +79,20 @@ router.patch("/", authenticate, validate(updateUserSchema), userController.updat
  *               longitude:
  *                 type: number
  *                 example: -122.4194
+ *               activateRadar:
+ *                 type: boolean
+ *                 default: false
+ *                 description: Explicitly activate using this measurement. Requires noticeVersion.
+ *               noticeVersion:
+ *                 type: string
+ *                 enum: [radar-visibility-v1]
  *     responses:
  *       200:
- *         description: Location updated successfully
+ *         description: Returns the caller's position, lastSeenAt, isVisible and invisibleMode.
  *       403:
- *         description: Forbidden
+ *         description: Activation blocked by invisible mode, missing nickname or verification policy.
+ *       422:
+ *         description: Invalid coordinates or activation notice.
  */
 router.patch("/location", authenticate, validate(updateLocationSchema), userController.updateLocation)
 

@@ -4,13 +4,14 @@ import { sequelize } from "../models";
 import type User from "../models/user.model";
 import type { GeoQueryInput } from "../schemas/geo.schema";
 import { decimalToNumber } from "../utils/decimal";
+import { radarPoints } from "./radar-proximity";
 import logger from "../utils/logger";
 
 type Coordinates = Pick<GeoQueryInput, "latitude" | "longitude">;
 type Presence = { userId: string; visible: boolean; coordinates: Coordinates | null };
 type RadarEvent =
   | { userId: string; isVisible: boolean }
-  | { userId: string; latitude: number; longitude: number; timestamp: Date };
+  | { userId: string; timestamp: Date };
 type Watch = {
   userId: string;
   position: GeoQueryInput;
@@ -65,13 +66,14 @@ async function notifyObservers(previous: Presence, current: Presence) {
     is_nearby: boolean | null;
   }>(`
     SELECT socket_id,
-      ST_DWithin(origin, ST_MakePoint(:previousLongitude, :previousLatitude)::geography, radius) AS was_nearby,
-      ST_DWithin(origin, ST_MakePoint(:longitude, :latitude)::geography, radius) AS is_nearby
+      ST_DWithin(origin, ${radarPoints.previous}, radius) AS was_nearby,
+      ST_DWithin(origin, ${radarPoints.current}, radius) AS is_nearby
     FROM (
-      SELECT socket_id, radius, ST_MakePoint(longitude, latitude)::geography AS origin
+      SELECT socket_id, radius, ${radarPoints.observer} AS origin
       FROM jsonb_to_recordset(CAST(:observers AS jsonb))
         AS observers(socket_id TEXT, longitude DOUBLE PRECISION, latitude DOUBLE PRECISION, radius DOUBLE PRECISION)
     ) AS searches
+    WHERE ${radarPoints.previous}::geometry IS DISTINCT FROM ${radarPoints.current}::geometry
   `, {
     type: QueryTypes.SELECT,
     replacements: {
@@ -90,7 +92,7 @@ async function notifyObservers(previous: Presence, current: Presence) {
     if ((visibilityChanged || !isNearby) && (wasNearby || isNearby)) {
       observer.send("radar:visibility-changed", { userId: current.userId, isVisible: Boolean(isNearby) });
     } else if (after && isNearby) {
-      observer.send("location-updated", { ...after, userId: current.userId, timestamp: new Date() });
+      observer.send("location-updated", { userId: current.userId, timestamp: new Date() });
     }
   }
 }
@@ -99,9 +101,10 @@ export function publishRadarPresence(previous: Presence, current: Presence) {
   // Serialize notifications for a given user so a slower query cannot publish out of order.
   const pending = (presenceUpdates.get(current.userId) ?? Promise.resolve())
     .then(() => notifyObservers(previous, current))
-    .catch((error: unknown) => logger.error("Error publishing radar presence", error));
+    .catch(() => logger.error("Error publishing radar presence"));
   presenceUpdates.set(current.userId, pending);
   void pending.then(() => {
     if (presenceUpdates.get(current.userId) === pending) presenceUpdates.delete(current.userId);
   });
+  return pending;
 }

@@ -4,11 +4,10 @@ import { Op } from "sequelize"
 import User from "../models/user.model"
 import Connection from "../models/connection.model"
 import { _ConnectionStatus, type IConnectionResponse } from "../interfaces/connection.interface"
-import { Profile, sequelize } from "../models"
-import { getUserById } from "./user.service"
+import { sequelize } from "../models"
 import { createNotification } from "./notification.service"
 import { NotificationType } from "../interfaces/notification.interface"
-import { publicUserContext, publicUserInclude, serializeParticipant } from "./user-directory.service"
+import { publicUserContext, publicUserInclude } from "./user-directory.service"
 
 export const createConnection = async (senderId: string, data: CreateConnectionInput): Promise<IConnectionResponse> => {
   try {
@@ -80,99 +79,24 @@ export const updateConnection = async (connectionId: string, userId: string, dat
         `${displayName || username} ha aceptado solicitud de amistad`, transaction);
     }
 
-    return {
-      ...connection.get({ plain: true }),
-      Sender: publicUserContext(connection.Sender),
-      Receiver: publicUserContext(connection.Receiver),
-    };
+    return serializeConnection(connection);
   });
 }
 
 const serializeConnection = (connection: Connection) => ({
   ...connection.get({ plain: true }),
-  Sender: serializeParticipant(connection.Sender),
-  Receiver: serializeParticipant(connection.Receiver),
+  Sender: connection.Sender && publicUserContext(connection.Sender),
+  Receiver: connection.Receiver && publicUserContext(connection.Receiver),
 });
 
 export const getConnectionsByUserId = async (userId: string) => {
   try {
-    const logguedUser = await getUserById(userId);
-
     const connections = await Connection.findAll({
       where: {
         [Op.or]: [{ senderId: userId }, { receiverId: userId }],
-        [Op.and]: [{status: "accepted"}],
-        
+        status: _ConnectionStatus.ACCEPTED,
       },
-      include: [
-        {
-          model: User,
-          as: "Sender",
-          where: { accountType: "personal" },
-          attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "googleId", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
-            include: [
-              [
-                sequelize.literal(`
-                  CASE
-                    WHEN ${logguedUser.lastLongitude == null ? "TRUE" : "FALSE"}
-                      OR ${logguedUser.lastLatitude == null ? "TRUE" : "FALSE"}
-                      OR "Sender"."last_longitude" IS NULL
-                      OR "Sender"."last_latitude" IS NULL
-                    THEN NULL
-                    ELSE ST_Distance(
-                      ST_MakePoint(${logguedUser.lastLongitude}, ${logguedUser.lastLatitude})::geography,
-                      ST_MakePoint("Sender"."last_longitude", "Sender"."last_latitude")::geography
-                    )
-                  END
-                `),
-                "distance",
-              ],
-              "userId",
-              "displayName",
-            ],
-          }, 
-          include: [
-            {
-              model: Profile,
-              as: "Profile",
-              attributes: ["photoUrl", "bio", "age", "interests", "province", "showAge", "showLocation"],
-            },
-          ],
-        },
-        {
-          model: User,
-          as: "Receiver",
-          where: { accountType: "personal" },
-          attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "googleId", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
-            include: [
-              [
-                sequelize.fn(
-                  'ST_Distance',
-                  sequelize.cast(
-                    sequelize.fn('ST_MakePoint', logguedUser.lastLongitude, logguedUser.lastLatitude),
-                    'geography'
-                  ),
-                  sequelize.cast(
-                    sequelize.fn('ST_MakePoint', sequelize.col('Receiver.last_longitude'), sequelize.col('Receiver.last_latitude')),
-                    'geography'
-                  )
-                ),
-                'distance',
-              ],
-              "userId", "displayName"
-            ],
-          }, 
-          include: [
-            {
-              model: Profile,
-              as: "Profile",
-              attributes: ["photoUrl", "bio", "age", "interests", "province", "showAge", "showLocation"],
-            },
-          ],
-        },
-      ],
+      include: [publicUserInclude("Sender"), publicUserInclude("Receiver")],
       order: [["createdAt", "DESC"]],
     })
 
@@ -184,80 +108,12 @@ export const getConnectionsByUserId = async (userId: string) => {
 
 export const getPendingConnections = async (userId: string) => {
   try {
-
-    const logguedUser = await getUserById(userId);
-
     const connections = await Connection.findAll({
       where: {
-        receiverId: userId, 
-        status: "pending"
+        receiverId: userId,
+        status: _ConnectionStatus.PENDING
       },
-      include: [
-        {
-          model: User,
-          as: "Sender",
-          where: { accountType: "personal" },
-          attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "googleId", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
-            include: [
-              [
-                sequelize.fn(
-                  'ST_Distance',
-                  sequelize.cast(
-                    sequelize.fn('ST_MakePoint', logguedUser.lastLongitude, logguedUser.lastLatitude),
-                    'geography'
-                  ),
-                  sequelize.cast(
-                    sequelize.fn('ST_MakePoint', sequelize.col('Sender.last_longitude'), sequelize.col('Sender.last_latitude')),
-                    'geography'
-                  )
-                ),
-                'distance',
-              ],
-              "userId", "displayName"
-            ],
-          }, 
-          include: [
-            {
-              model: Profile,
-              as: "Profile",
-              attributes: ["photoUrl", "bio", "age", "interests", "province", "showAge", "showLocation"],
-            },
-          ],
-        },
-        {
-          model: User,
-          as: "Receiver",
-          where: { accountType: "personal" },
-          attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "googleId", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
-            include: [
-              [
-                sequelize.fn(
-                  'ST_Distance',
-                  sequelize.cast(
-                    sequelize.fn('ST_MakePoint', logguedUser.lastLongitude, logguedUser.lastLatitude),
-                    'geography'
-                  ),
-                  sequelize.cast(
-                    sequelize.fn('ST_MakePoint', sequelize.col('Receiver.last_longitude'), sequelize.col('Receiver.last_latitude')),
-                    'geography'
-                  )
-                ),
-                'distance',
-              ],
-              "userId", "displayName"
-            ],
-          }, 
-          include: [
-            {
-              model: Profile,
-              as: "Profile",
-              attributes: ["photoUrl", "bio", "age", "interests", "province", "showAge", "showLocation"],
-            },
-          ],
-        },
-      ],
+      include: [publicUserInclude("Sender"), publicUserInclude("Receiver")],
       order: [["createdAt", "DESC"]],
     })
 
@@ -269,63 +125,12 @@ export const getPendingConnections = async (userId: string) => {
 
 export const getMyPendingConnections = async (userId: string) => {
   try {
-
-    const logguedUser = await getUserById(userId);
-
     const connections = await Connection.findAll({
       where: {
-        senderId: userId, 
-        status: "pending"
+        senderId: userId,
+        status: _ConnectionStatus.PENDING
       },
-      include: [
-        {
-          model: User,
-          as: "Sender",
-          where: { accountType: "personal" },
-          attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "googleId", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
-          }, 
-          include: [
-            {
-              model: Profile,
-              as: "Profile",
-              attributes: ["photoUrl", "bio", "age", "interests", "province", "showAge", "showLocation"],
-            },
-          ],
-        },
-        {
-          model: User,
-          as: "Receiver",
-          where: { accountType: "personal" },
-          attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "googleId", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
-            include: [
-              [
-                sequelize.fn(
-                  'ST_Distance',
-                  sequelize.cast(
-                    sequelize.fn('ST_MakePoint', logguedUser.lastLongitude, logguedUser.lastLatitude),
-                    'geography'
-                  ),
-                  sequelize.cast(
-                    sequelize.fn('ST_MakePoint', sequelize.col('Receiver.last_longitude'), sequelize.col('Receiver.last_latitude')),
-                    'geography'
-                  )
-                ),
-                'distance',
-              ],
-              "userId", "displayName"
-            ],
-          }, 
-          include: [
-            {
-              model: Profile,
-              as: "Profile",
-              attributes: ["photoUrl", "bio", "age", "interests", "province", "showAge", "showLocation"],
-            },
-          ],
-        },
-      ],
+      include: [publicUserInclude("Sender"), publicUserInclude("Receiver")],
       order: [["createdAt", "DESC"]],
     })
 

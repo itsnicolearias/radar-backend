@@ -5,6 +5,8 @@ import request from "supertest";
 import app from "../app";
 import { sendEmail } from "../config/email";
 import { sequelize, Profile, Subscription, SubscriptionPlan, User } from "../models";
+import { watchRadar, unwatchRadar, publishRadarPresence, radarPresence } from "../services/radar-presence.service";
+import logger from "../utils/logger";
 import { generateToken } from "../utils/jwt";
 
 jest.mock("../config/email", () => ({
@@ -15,6 +17,7 @@ const schema = `radar_verification_${randomUUID().replace(/-/g, "")}`;
 const flag = "RADAR_ALLOW_UNVERIFIED_USERS";
 const origin = { latitude: -31.63, longitude: -60.70, radius: 1000 };
 const radar = "/api/radar/nearby";
+const privateLocation = /"(?:last_?)?(?:latitude|longitude|distance|meters|azimuth|coordinates|lat|lng)"\s*:/i;
 const password = "test-password";
 let freePlan: SubscriptionPlan;
 
@@ -50,6 +53,8 @@ async function finishProfile(user: User) {
     .send({ displayName: user.firstName }).expect(200);
   await request(app).patch("/api/users/location").set("Authorization", auth(user))
     .send({ latitude: origin.latitude, longitude: origin.longitude }).expect(200);
+  await request(app).patch("/api/users/visibility").set("Authorization", auth(user))
+    .send({ isVisible: true }).expect(200);
   await user.reload();
 }
 
@@ -63,6 +68,11 @@ beforeAll(async () => {
   for (const model of models.reverse() as ModelStatic<Model>[]) {
     await model.schema(schema).sync();
   }
+  await sequelize.query(`CREATE TABLE signal_openings (
+    signal_id UUID REFERENCES signals(signal_id) ON DELETE CASCADE,
+    viewer_id UUID REFERENCES users(user_id) ON DELETE CASCADE,
+    opening_id UUID, PRIMARY KEY (signal_id, viewer_id, opening_id)
+  )`);
   freePlan = await SubscriptionPlan.create({ name: "Free", price: 0, features: {}, isActive: true });
 }, 30000);
 
@@ -101,6 +111,8 @@ it.each([
   for (const [viewer, target] of [[sender, receiver], [receiver, sender]]) {
     const discovery = await nearby(viewer);
     expect(discovery.text).not.toMatch(/google_?id/i);
+    expect(discovery.text).not.toMatch(privateLocation);
+    expect(discovery.body.data.users[0]).toMatchObject({ distanceBand: "under_1km", sector: null });
     expect(discovery.body.data.users.map((user: User) => user.userId)).toEqual([target.userId]);
     expect(discovery.body.data.users[0]).not.toHaveProperty("isVerified");
 
@@ -115,11 +127,17 @@ it.each([
     expect(updatedDiscovery.body.data.signals).toEqual(expect.arrayContaining([
       expect.objectContaining({ signalId: signal.body.signalId, senderId: target.userId }),
     ]));
-    await request(app).get(`/api/signals/${signal.body.signalId}`).set("Authorization", auth(viewer)).expect(200);
-    await request(app).post("/api/messages").set("Authorization", auth(viewer))
+    expect(updatedDiscovery.text).not.toMatch(privateLocation);
+    const detail = await request(app).get(`/api/signals/${signal.body.signalId}`).set("Authorization", auth(viewer)).expect(200);
+    expect(detail.text).not.toMatch(privateLocation);
+    const sent = await request(app).post("/api/messages").set("Authorization", auth(viewer))
       .send({ receiverId: target.userId, content: "Respuesta", signalId: signal.body.signalId }).expect(201);
     const history = await request(app).get(`/api/messages/${viewer.userId}`).set("Authorization", auth(target)).expect(200);
     expect(history.text).not.toMatch(/google_?id/i);
+    const recent = await request(app).get("/api/messages").set("Authorization", auth(target)).expect(200);
+    const notifications = await request(app).get("/api/notifications").set("Authorization", auth(target)).expect(200);
+    expect(recent.body.data.conversations).toHaveLength(1);
+    for (const result of [sent, history, recent, notifications, views]) expect(result.text).not.toMatch(privateLocation);
     expect(history.body.data).toEqual(expect.arrayContaining([
       expect.objectContaining({ senderId: viewer.userId, receiverId: target.userId, signalId: signal.body.signalId }),
     ]));
@@ -129,11 +147,15 @@ it.each([
     .send({ receiverId: receiver.userId }).expect(201);
   const { connectionId } = connection.body.data;
   const pending = await request(app).get("/api/connections/pendings").set("Authorization", auth(receiver)).expect(200);
+  const outgoing = await request(app).get("/api/connections/pendings/me").set("Authorization", auth(sender)).expect(200);
+  expect(outgoing.text).not.toMatch(privateLocation);
+  expect(pending.text).not.toMatch(privateLocation);
   expect(pending.text).not.toMatch(/google_?id/i);
   expect(pending.body.data).toEqual([expect.objectContaining({ connectionId })]);
   await request(app).patch(`/api/connections/${connectionId}`).set("Authorization", auth(receiver))
     .send({ status: "accepted" }).expect(200);
   const accepted = await request(app).get("/api/connections/accepted").set("Authorization", auth(sender)).expect(200);
+  expect(accepted.text).not.toMatch(privateLocation);
   expect(accepted.text).not.toMatch(/google_?id/i);
   expect(accepted.body.data).toEqual([expect.objectContaining({ connectionId, status: "accepted" })]);
 
@@ -189,4 +211,119 @@ it("allows a pending user to register, resend and confirm their email while Rada
   const after = await request(app).get("/api/users").set("Authorization", `Bearer ${token}`).expect(200);
   expect(after.body.data.isVerified).toBe(true);
   expect((await account.reload()).emailVerificationToken).toBeNull();
+});
+
+it.each(["true", "false"])("keeps old positions private after saving, verifying and logging in (allow=%s)", async allow => {
+  process.env[flag] = allow;
+  const viewer = await createUser(true);
+  const email = "pending@example.org";
+  const registration = await request(app).post("/api/auth/register")
+    .send({ firstName: "Radar", lastName: "Test", email, password, language: "es" }).expect(201);
+  const { user, token } = registration.body.data;
+  expect(user).toMatchObject({ isVisible: false, invisibleMode: false, displayName: null });
+  const authorization = `Bearer ${token}`;
+  await request(app).patch("/api/users/location").set("Authorization", authorization).send(origin).expect(200);
+  const save = (displayName: string) => request(app).patch("/api/profile").set("Authorization", authorization)
+    .send({ User: { displayName, invisibleMode: false } });
+  await save("   ").expect(422);
+  await save("🌎".repeat(51)).expect(422);
+  const nickname = "🌎".repeat(50);
+  const saved = await save(`  ${nickname}  `).expect(200);
+  expect(saved.body.data.User).toMatchObject({ displayName: nickname, isVisible: false });
+  expect((await nearby(viewer)).body.data.users).toEqual([]);
+  if (allow === "false") {
+    // Simulate a legacy activation that is currently hidden by policy.
+    await User.update({ isVisible: true }, { where: { userId: user.userId } });
+    expect((await nearby(viewer)).body.data.users).toEqual([]);
+  }
+  const calls = jest.mocked(sendEmail).mock.calls;
+  const path = calls[calls.length - 1][0].html.match(/\/api\/auth\/verify-email\/[a-f0-9]{64}/)![0];
+  await request(app).get(path).expect(302);
+  const login = await request(app).post("/api/auth/login").send({ email, password }).expect(200);
+  expect(login.body.data.user).toMatchObject({ isVerified: true, isVisible: false, invisibleMode: false });
+  expect((await nearby(viewer)).body.data.users).toEqual([]);
+});
+
+it("only publishes with explicit consent and never overrides an invisible account", async () => {
+  const viewer = await createUser(true);
+  const target = await createUser(false);
+  const patch = (path: string, body: object) => request(app).patch(`/api/${path}`).set("Authorization", auth(target)).send(body);
+  const location = (body: object) => patch("users/location", body);
+  const activation = { ...origin, activateRadar: true, noticeVersion: "radar-visibility-v1" };
+  await location({ latitude: 0, longitude: 0, activateRadar: false }).expect(200);
+  await location(activation).expect(403);
+  await patch("users", { displayName: "Ana", isVisible: true }).expect(200);
+  await location({ ...origin, activateRadar: true }).expect(422);
+  await location({ ...activation, noticeVersion: "invalid" }).expect(422);
+  await location({ ...activation, latitude: 91 }).expect(422);
+  process.env[flag] = "false";
+  await location(activation).expect(403);
+  expect(Number((await target.reload()).lastLatitude)).toBe(0);
+  expect(target.isVisible).toBe(false);
+  process.env[flag] = "true";
+  const log = jest.spyOn(logger, "info");
+  try {
+    const result = await location(activation).expect(200);
+    expect(result.body.data).toMatchObject({ isVisible: true, invisibleMode: false });
+    await location(activation).expect(200);
+    expect(log.mock.calls.filter(([message]) => message === "Radar activated")).toEqual([
+      ["Radar activated", { userId: target.userId, noticeVersion: activation.noticeVersion }],
+    ]);
+  } finally {
+    log.mockRestore();
+  }
+  await patch("profile", { User: { displayName: "Ana 🌞" } }).expect(200);
+  expect((await nearby(viewer)).body.data.users).toMatchObject([{ userId: target.userId, displayName: "Ana 🌞" }]);
+  const me = await request(app).get("/api/profile").set("Authorization", auth(target)).expect(200);
+  expect(Number(me.body.data.User.lastLatitude)).toBe(origin.latitude);
+  await Promise.all([patch("users/visibility", { isVisible: false }).expect(200), location(activation).expect([200, 403])]);
+  await patch("profile", { User: { displayName: "Nuevo", invisibleMode: false } }).expect(200);
+  await location({ ...activation, latitude: 5 }).expect(403);
+  expect((await target.reload()).invisibleMode).toBe(true);
+  expect(Number(target.lastLatitude)).toBe(origin.latitude);
+  expect((await nearby(viewer)).body.data.users).toEqual([]);
+});
+
+it("uses the same coarse cell for people, signals, openings and socket invalidations", async () => {
+  const viewer = await createUser(true);
+  const target = await createUser(true);
+  await finishProfile(viewer);
+  await finishProfile(target);
+  const signal = await request(app).post("/api/signals/send").set("Authorization", auth(target))
+    .send({ note: "Hola" }).expect(201);
+  const position = { latitude: 0, longitude: 0, radius: 1 };
+  const search = () => request(app).get(radar).set("Authorization", auth(viewer)).query(position).expect(200);
+  const open = () => request(app).post(`/api/signals/${signal.body.signalId}/views`).set("Authorization", auth(viewer))
+    .send({ openingId: randomUUID(), position });
+  const move = async (latitude: number) => {
+    const previous = radarPresence(target);
+    await target.update({ lastLatitude: latitude, lastLongitude: 0 });
+    await publishRadarPresence(previous, radarPresence(target));
+  };
+  await move(0.001);
+  const send = jest.fn();
+  const socketId = randomUUID();
+  watchRadar(socketId, { userId: viewer.userId, position: { ...position, radius: 5000 }, send });
+  try {
+    const before = await search();
+    expect(before.body.data.users).toHaveLength(1);
+    expect(before.body.data.signals).toMatchObject([{ distanceBand: "under_1km", sector: null }]);
+    await open().expect(200);
+    await move(0.004);
+    expect((await search()).body.data).toEqual(before.body.data);
+    expect(send).not.toHaveBeenCalled();
+    await move(0.015);
+    expect((await search()).body.data).toMatchObject({ users: [], signals: [] });
+    await open().expect(404);
+    expect(send.mock.calls).toEqual([["location-updated", { userId: target.userId, timestamp: expect.any(Date) }]]);
+    await Profile.update({ showLocation: false, province: "Santa Fe" }, { where: { userId: target.userId } });
+    position.radius = 5000;
+    const hidden = await search();
+    expect(hidden.body.data.users).toMatchObject([{ distanceBand: null, sector: null, Profile: { province: null } }]);
+    expect(hidden.body.data.signals).toMatchObject([{ distanceBand: null, sector: null }]);
+    await move(0.1);
+    expect(send).toHaveBeenLastCalledWith("radar:visibility-changed", { userId: target.userId, isVisible: false });
+  } finally {
+    unwatchRadar(socketId);
+  }
 });

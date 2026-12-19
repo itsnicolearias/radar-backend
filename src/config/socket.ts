@@ -6,7 +6,7 @@ import { toggleVisibility, updateUserLocation } from "../services/user.service"
 import { watchRadar, unwatchRadar } from "../services/radar-presence.service"
 import { assertSearchRadius } from "../services/subscription-radius.service"
 import { geoQuerySchema } from "../schemas/geo.schema"
-import { toggleVisibilitySchema, updateLocationSchema } from "../schemas/user.schema"
+import { toggleVisibilitySchema, coordinatesSchema } from "../schemas/user.schema"
 import logger from "../utils/logger"
 import { getNearbyAll } from "../services/radar.service"
 import { config } from "./config"
@@ -96,12 +96,12 @@ export const initializeSocket = (httpServer: HTTPServer): SocketIOServer => {
     });
 
     socket.on("update-location", async (payload: unknown) => {
-      const { success, data } = updateLocationSchema.safeParse(payload);
+      const { success, data } = coordinatesSchema.safeParse(payload);
       if (!success) return;
       try {
         await updateUserLocation(userId, data);
-      } catch (error) {
-        logger.error("Error updating location", error);
+      } catch {
+        logger.error("Error updating location");
       }
     });
 
@@ -184,8 +184,8 @@ export const initializeSocket = (httpServer: HTTPServer): SocketIOServer => {
       try {
         const data = await getNearbyAll(userId, { latitude: lat, longitude: lng, radius });
         socket.emit("nearby:update", data);
-      } catch (error) {
-        logger.error("Error fetching nearby data:", error);
+      } catch {
+        logger.error("Error fetching nearby data");
       }
     });
   })

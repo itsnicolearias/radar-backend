@@ -58,10 +58,11 @@ export const updateProfile = async (userId: string, data: UpdateProfileInput) =>
         if (parsed.User) {
           const user = await getUserForUpdate(userId, transaction)
           await updateRadarUser(user, parsed.User, transaction)
-          userInfo = await User.scope("personal").findByPk(userId, {
+          const updated = await User.scope("personal").findByPk(userId, {
             attributes: { exclude: ["passwordHash", "emailVerificationToken", "googleId"] },
             transaction,
           })
+          if (updated) userInfo = { ...updated.get({ plain: true }), isVisible: radarPresence(updated).visible }
         }
       })
     } catch (error) {

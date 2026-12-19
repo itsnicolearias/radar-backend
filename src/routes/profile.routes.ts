@@ -40,7 +40,8 @@ router.get("/", authenticate, profileController.getProfile)
  * @swagger
  * /api/profile:
  *   patch:
- *     summary: update my profile
+ *     summary: Update my profile
+ *     description: User.displayName alone is valid. Saving a nickname never activates Radar.
  *     tags: [Settings]
  *     security:
  *       - bearerAuth: []
@@ -70,10 +71,10 @@ router.get("/", authenticate, profileController.getProfile)
  *                 data:
  *                   type: object
  *                   properties:
- *                     connection:
+ *                     Profile:
  *                       $ref: '#/components/schemas/Profile'
- *                     token:
- *                       type: string
+ *                     User:
+ *                       $ref: '#/components/schemas/User'
  *       401:
  *         description: Invalid credentials
  *         content:
