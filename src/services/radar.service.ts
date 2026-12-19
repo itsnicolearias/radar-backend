@@ -2,7 +2,7 @@ import { Op } from "sequelize";
 import { User, sequelize } from "../models";
 import type { IRadarUserResponse } from "../interfaces/radar.interface";
 import { geoQuerySchema, type GeoQueryInput } from "../schemas/geo.schema";
-import { publicProximity, queryPoint, radarPoints } from "./radar-proximity";
+import { publicDistance } from "./radar-proximity";
 import { validationError } from "../utils/errors";
 import EventService from "./event.service";
 import SignalService from "./signal.service";
@@ -14,8 +14,11 @@ export const getNearbyUsers = async (
   userId: string,
   { latitude, longitude, radius }: GeoQueryInput
 ): Promise<IRadarUserResponse[]> => {
-  const origin = sequelize.literal(queryPoint(longitude, latitude));
-  const position = sequelize.literal(radarPoints.user);
+  const origin = sequelize.cast(sequelize.fn("ST_MakePoint", longitude, latitude), "geography");
+  const position = sequelize.cast(
+    sequelize.fn("ST_MakePoint", sequelize.col("last_longitude"), sequelize.col("last_latitude")),
+    "geography"
+  );
   const nearbyUsers = await User.findAll({
     where: {
       userId: { [Op.ne]: userId },
@@ -30,16 +33,17 @@ export const getNearbyUsers = async (
     include: [publicProfileInclude()],
     attributes: [
       ...contextUserAttributes,
-      [sequelize.fn("ST_Distance", origin, position), "meters"],
-      [sequelize.fn("ST_Azimuth", origin, position), "azimuth"],
+      [sequelize.fn("ST_Distance", origin, position), "distance"],
     ],
-    order: [[sequelize.col("meters"), "ASC"], ["userId", "ASC"]],
+    order: [[sequelize.col("distance"), "ASC"], ["userId", "ASC"]],
     limit: 50,
   });
 
   return nearbyUsers.map((user) => ({
     ...publicUserContext(user),
-    ...publicProximity(user.get("meters"), user.get("azimuth"), user.Profile?.showLocation === true),
+    lastLatitude: null,
+    lastLongitude: null,
+    distance: publicDistance(user.get("distance")),
   }));
 };
 

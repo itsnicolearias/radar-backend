@@ -6,6 +6,7 @@ export interface IAuthResponse {
     lastName: string
     email: string
     isVerified: boolean
+    emailVerificationRequired: boolean
     isVisible: boolean
     invisibleMode: boolean
     displayName: string | null
@@ -22,5 +23,5 @@ export interface IResendVerificationEmailResponse {
 
 export interface IVerifyEmailResponse {
   message: string
-  user: Omit<IAuthResponse["user"], "isVisible" | "invisibleMode">
+  user: Omit<IAuthResponse["user"], "isVisible" | "invisibleMode" | "emailVerificationRequired">
 }

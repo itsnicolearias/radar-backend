@@ -4,7 +4,6 @@ import { sequelize } from "../models";
 import type User from "../models/user.model";
 import type { GeoQueryInput } from "../schemas/geo.schema";
 import { decimalToNumber } from "../utils/decimal";
-import { radarPoints } from "./radar-proximity";
 import logger from "../utils/logger";
 
 type Coordinates = Pick<GeoQueryInput, "latitude" | "longitude">;
@@ -41,6 +40,15 @@ export function radarPresence(user: User): Presence {
   };
 }
 
+// Only for the authenticated account. Email policy is independent of verification status.
+export function ownRadarState(user: User) {
+  return {
+    isVisible: radarPresence(user).visible,
+    invisibleMode: user.invisibleMode,
+    emailVerificationRequired: !config.radarAllowUnverifiedUsers,
+  };
+}
+
 export function watchRadar(socketId: string, watch: Watch) {
   watches.set(socketId, watch);
 }
@@ -66,14 +74,13 @@ async function notifyObservers(previous: Presence, current: Presence) {
     is_nearby: boolean | null;
   }>(`
     SELECT socket_id,
-      ST_DWithin(origin, ${radarPoints.previous}, radius) AS was_nearby,
-      ST_DWithin(origin, ${radarPoints.current}, radius) AS is_nearby
+      ST_DWithin(origin, ST_MakePoint(:previousLongitude, :previousLatitude)::geography, radius) AS was_nearby,
+      ST_DWithin(origin, ST_MakePoint(:longitude, :latitude)::geography, radius) AS is_nearby
     FROM (
-      SELECT socket_id, radius, ${radarPoints.observer} AS origin
+      SELECT socket_id, radius, ST_MakePoint(longitude, latitude)::geography AS origin
       FROM jsonb_to_recordset(CAST(:observers AS jsonb))
         AS observers(socket_id TEXT, longitude DOUBLE PRECISION, latitude DOUBLE PRECISION, radius DOUBLE PRECISION)
     ) AS searches
-    WHERE ${radarPoints.previous}::geometry IS DISTINCT FROM ${radarPoints.current}::geometry
   `, {
     type: QueryTypes.SELECT,
     replacements: {

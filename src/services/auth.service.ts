@@ -13,11 +13,11 @@ import { UserAttributes } from "../interfaces/user.interface"
 import type { IResendVerificationEmailResponse, IVerifyEmailResponse } from "../interfaces/auth.interface"
 import { sendVerificationEmail } from "./email.service"
 import { DEFAULT_LANGUAGE } from "../interfaces/profile.interface"
-import { radarPresence } from "./radar-presence.service"
+import { ownRadarState, radarPresence } from "./radar-presence.service"
 
 export interface AuthResponse {
   token: string
-  user: Partial<UserAttributes>
+  user: Partial<UserAttributes> & ReturnType<typeof ownRadarState>
 }
 
 export function emailMatches(email: string) {
@@ -87,8 +87,7 @@ export function authResponse(user: User): AuthResponse {
       email: user.email,
       isVerified: user.isVerified,
       displayName: user.displayName ?? null,
-      isVisible: radarPresence(user).visible,
-      invisibleMode: user.invisibleMode,
+      ...ownRadarState(user),
       username: user.username,
       radarInvitePending: user.radarInvitePending,
       birthDate: user.birthDate,

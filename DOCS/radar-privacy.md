@@ -1,26 +1,41 @@
 # Privacidad de ubicación en Radar
 
-## Qué recibe cada cuenta
+## Distancias y radio
 
-El backend conserva la última posición GPS para la cuenta autenticada. El titular puede consultarla en su propio perfil. Las búsquedas de personas y señales usan una cuadrícula de aproximadamente 1,1 km por lado. Se redondean tanto el origen como la posición de la otra persona antes de filtrar, ordenar y calcular la proximidad. Los avisos por socket y la comprobación de aperturas de señales usan la misma cuadrícula.
+La cuenta autenticada puede consultar sus propias coordenadas en `GET /api/profile` y `GET /api/users`. Para buscar personas y señales, PostGIS usa el origen de la consulta y las posiciones almacenadas. `ST_DWithin` evalúa el radio real, incluso para abrir señales y avisar de movimientos. `ST_Distance` calcula la distancia real en metros.
 
-La proximidad estima la distancia entre centros de celda. Cerca de los bordes puede incluir o excluir personas respecto de un radio GPS exacto. Variar el radio permite inferir la celda aproximada. En una zona poco poblada o con información adicional, esa referencia puede identificar un lugar. Para salir de los resultados hay que activar el modo invisible.
+Radar ordena hasta 50 personas por distancia real y luego por identificador. Mantiene la selección de señales recientes por emisor, con un máximo de 50 señales ordenadas de más reciente a más antigua. Se conservan el límite del plan y los filtros de cuenta personal, visibilidad, modo invisible, verificación y coordenadas válidas. `showLocation` controla la provincia. Al desactivarlo, `Profile.province` es `null` y la persona sigue siendo elegible.
 
-Los eventos conservan las coordenadas del lugar publicado y su distancia al origen solicitado. El cambio tampoco modifica el texto o las fotos que cada persona comparte por decisión propia.
+Solo al construir la respuesta de personas y señales se valida que la distancia sea un número finito y no negativo y se aplica `Math.max(50, distanciaReal)`. En una consulta de 20 m, una persona a 19 m aparece con 50 m y una a 21 m queda fuera. Los eventos conservan la ubicación publicada y la distancia real al origen, incluso a 0 m.
+
+| Distancia real en metros | 0 | 10 | 49 | 50 | 120 | 1500 |
+|---|---:|---:|---:|---:|---:|---:|
+| Distancia pública de personas y señales | 50 | 50 | 50 | 50 | 120 | 1500 |
+
+**Límite de privacidad.** El mínimo protege el valor mostrado. A partir de 50 m se informa la distancia real. Consultas repetidas con distintos orígenes o radios, el orden de los resultados y los avisos de entrada y salida pueden permitir inferir una posición precisa. Para dejar de aparecer hay que activar el modo invisible. Los textos y fotos que comparte cada persona también pueden revelar su ubicación.
 
 ## Integración en web y móvil
 
-En `GET /api/radar/nearby` los elementos de `data.users` y `data.signals` usan `distanceBand` y `sector`. El evento `nearby:update` entrega las mismas listas sin el envoltorio HTTP. Los campos `lastLatitude`, `lastLongitude` y `distance` desaparecen de esas personas y señales. Los participantes en mensajes, conversaciones, conexiones y notificaciones tampoco incluyen coordenadas ni distancias.
+`GET /api/radar/nearby` devuelve `data.users`, `data.events` y `data.signals`. `nearby:update` entrega el mismo objeto `data` directamente. Las personas incluyen `lastLatitude: null`, `lastLongitude: null` y `distance` numérico. Las señales incluyen `distance` sin coordenadas del emisor. Se omiten el rumbo y cualquier distancia alternativa. Los perfiles de terceros, participantes de mensajes, conexiones, visitas y notificaciones tampoco incluyen coordenadas ni distancias.
 
-| Campo | Valores | Presentación |
-|---|---|---|
-| `distanceBand` | `under_1km`, `1_5km`, `5_10km`, `10_25km`, `25km_plus` | Mostrar una franja aproximada. Para la primera, usar «Muy cerca». |
-| `sector` | `N`, `NE`, `E`, `SE`, `S`, `SW`, `W`, `NW` | Orientación en ocho sectores. Es `null` para la primera franja. |
-| Ambos en `null` | La cuenta tiene `showLocation` desactivado o falta información | Omitir la referencia geográfica. La cuenta puede seguir apareciendo en Radar. |
+Ejemplo parcial de una cuenta sintética con la provincia oculta, antes en `dev` y ahora en Radar.
 
-Al recibir `location-updated` con `{ userId, timestamp }`, refrescar los datos. El movimiento dentro de la misma celda no genera este aviso. Procesar también `radar:visibility-changed` con `{ userId, isVisible }` y retirar de inmediato los resultados ocultos.
+```json
+{
+  "antes": { "distance": 9.99649027, "lastLatitude": 0, "lastLongitude": 0.0000898, "Profile": { "province": "Santa Fe", "showLocation": false } },
+  "ahora": { "distance": 50, "lastLatitude": null, "lastLongitude": null, "Profile": { "province": null, "showLocation": false } }
+}
+```
 
-Antes del despliegue, adaptar y probar ambos clientes con respuestas sin coordenadas de terceros. Descartar las posiciones antiguas de la caché y evitar representar a una persona con un pin exacto. Verificar en dos cuentas de prueba la búsqueda, la apertura de señales, las conversaciones y el modo invisible. Los clientes que dependen de los campos anteriores necesitan esta actualización.
+- Al recibir `location-updated` con `{ userId, timestamp }`, volver a consultar el radio activo. También se avisan movimientos inferiores a 50 m. Descartar coordenadas antiguas de la caché.
+- Al recibir `radar:visibility-changed` con `{ userId, isVisible }`, retirar de inmediato los resultados ocultos y refrescar la búsqueda.
+- En web y móvil, ubicar a las personas mediante la presentación alternativa para coordenadas nulas. Antes de desplegar, actualizar los tipos y manejadores de `location-updated` que aún leen latitud y longitud. Probar con dos cuentas el movimiento, los cambios de visibilidad y la apertura de señales.
+
+## Política de verificación
+
+El registro, el inicio de sesión y Google devuelven `data.user.emailVerificationRequired`. La cuenta también lo recibe en `GET /api/users` dentro de `data` y en `GET /api/profile` dentro de `data.User`. Los cambios de cuenta devuelven la misma política cuando incluyen el usuario actualizado.
+
+El servidor devuelve `false` solo cuando `RADAR_ALLOW_UNVERIFIED_USERS=true`. En los demás casos, incluido el valor ausente, devuelve `true`. El cliente puede considerar cumplida la condición de correo si `isVerified === true || emailVerificationRequired === false`. El campo `isVerified` sigue indicando el estado real de la cuenta. La política por sí sola nunca activa el Radar.
 
 ## Guardado y activación
 

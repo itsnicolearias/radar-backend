@@ -18,6 +18,7 @@ This document provides a comprehensive reference for all the API endpoints, incl
       "lastName": "string",
       "email": "string",
       "isVerified": "boolean",
+      "emailVerificationRequired": "boolean",
       "isVisible": "boolean",
       "invisibleMode": "boolean",
       "username": "string | null",
@@ -41,13 +42,14 @@ This document provides a comprehensive reference for all the API endpoints, incl
       "lastName": "string",
       "email": "string",
       "isVerified": "boolean",
+      "emailVerificationRequired": "boolean",
       "isVisible": "boolean",
       "invisibleMode": "boolean",
       "username": "string | null",
       "displayName": "string | null",
       "birthDate": "Date | null",
-      "lastLatitude": "",
-      "lastLongitude": ""
+      "lastLatitude": "number | string | null",
+      "lastLongitude": "number | string | null"
     }
   }
   ```
@@ -226,7 +228,7 @@ This document provides a comprehensive reference for all the API endpoints, incl
         "user": {
           "userId": "string",
           "displayName": "string | null",
-          "isVerified": "boolean",
+          "username": "string | null",
           "Profile": {
             "photoUrl": "string | null"
           }
@@ -394,7 +396,13 @@ This document provides a comprehensive reference for all the API endpoints, incl
       "userId": "string",
       "firstName": "string",
       "lastName": "string",
-      "email": "string"
+      "email": "string",
+      "isVerified": "boolean",
+      "emailVerificationRequired": "boolean",
+      "isVisible": "boolean",
+      "invisibleMode": "boolean",
+      "lastLatitude": "number | string | null",
+      "lastLongitude": "number | string | null"
     }
   }
   ```
@@ -520,7 +528,7 @@ This document provides a comprehensive reference for all the API endpoints, incl
 
 ### GET /nearby
 
-- **Description:** People and signals use [approximate proximity](radar-privacy.md). Event locations retain precise coordinates. See [BE-02](BE-02-visibilidad-eventos.md) for event visibility and plan limits.
+- **Description:** People and signals report [distance in meters with a minimum of 50](radar-privacy.md) after filtering by real distance. The province is hidden when `showLocation` is false. Event venues retain precise coordinates and distances. See [BE-02](BE-02-visibilidad-eventos.md) for event visibility and plan limits.
 - **Request Query:** `latitude: number`, `longitude: number`, `radius?: number` (meters, default 1000)
 - **Response Type:** `IRadarNearbyResponse`
   ```json
@@ -530,9 +538,12 @@ This document provides a comprehensive reference for all the API endpoints, incl
         "userId": "string",
         "username": "string | null",
         "displayName": "string | null",
-        "distanceBand": "1_5km",
-        "sector": "NE",
+        "distance": 50,
+        "lastLatitude": null,
+        "lastLongitude": null,
         "Profile": {
+          "province": null,
+          "showLocation": false,
           "photoUrl": "string | null",
           "bio": "string | null",
           "age": "number | null",
@@ -547,8 +558,8 @@ This document provides a comprehensive reference for all the API endpoints, incl
         "senderId": "string",
         "note": "string | null",
         "createdAt": "Date",
-        "distanceBand": "1_5km",
-        "sector": "NE"
+        "distance": 50,
+        "Sender": { "userId": "string", "displayName": "string | null", "Profile": { "photoUrl": "string | null" } }
       }
     ]
   }
@@ -586,6 +597,7 @@ This document provides a comprehensive reference for all the API endpoints, incl
     "displayName": "string | null",
     "birthDate": "Date | null",
     "isVerified": "boolean",
+    "emailVerificationRequired": "boolean",
     "invisibleMode": "boolean",
     "isVisible": "boolean",
     "lastLatitude": "number | null",

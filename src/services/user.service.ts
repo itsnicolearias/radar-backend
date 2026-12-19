@@ -1,7 +1,7 @@
 import { forbidden, notFound, validationError } from "../utils/errors"
 import type { Transaction } from "sequelize"
 import { sequelize } from "../models"
-import { canParticipateInRadar, publishRadarPresence, radarPresence } from "./radar-presence.service"
+import { canParticipateInRadar, ownRadarState, publishRadarPresence, radarPresence } from "./radar-presence.service"
 import logger from "../utils/logger"
 import { updateLocationSchema, updateUserSchema, type UpdateLocationInput, type UpdateUserInput, type ToggleVisibilityInput } from "../schemas/user.schema"
 import Profile from "../models/profile.model"
@@ -17,7 +17,7 @@ export const getUserById = async (userId: string): Promise<IUserResponse> => {
   });
 
   if (!user) throw notFound("User not found");
-  return { ...user.get({ plain: true }), isVisible: radarPresence(user).visible } as unknown as IUserResponse;
+  return { ...user.get({ plain: true }), ...ownRadarState(user) } as unknown as IUserResponse;
 }
 
 export function updateUserLocation(userId: string, input: UpdateLocationInput) {
@@ -87,8 +87,7 @@ export function updateUser(userId: string, data: UpdateUserInput) {
       displayName: user.displayName,
       birthDate: user.birthDate,
       username: user.username,
-      invisibleMode: user.invisibleMode,
-      isVisible: radarPresence(user).visible,
+      ...ownRadarState(user),
     };
   });
 }

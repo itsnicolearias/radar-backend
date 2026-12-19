@@ -70,6 +70,11 @@ const options: swaggerJsdoc.Options = {
             isVerified: {
               type: "boolean",
             },
+            emailVerificationRequired: {
+              type: "boolean",
+              readOnly: true,
+              description: "Whether Radar requires email verification for this account, independent of isVerified.",
+            },
             username: { type: "string", nullable: true, readOnly: true },
             displayName: { type: "string", minLength: 1, maxLength: 50, nullable: true },
             isVisible: { type: "boolean", readOnly: true },

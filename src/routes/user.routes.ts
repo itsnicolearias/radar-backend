@@ -25,9 +25,7 @@ const router = Router()
  *                 success:
  *                   type: boolean
  *                 data:
- *                   type: array
- *                   items:
- *                     $ref: '#/components/schemas/User'
+ *                   $ref: '#/components/schemas/User'
  *       401:
  *         description: Unauthorized
  */

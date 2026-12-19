@@ -1,11 +1,15 @@
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import type { Client } from "pg";
 import type { Model, ModelStatic } from "sequelize";
 import request from "supertest";
 import app from "../app";
 import { sendEmail } from "../config/email";
 import { sequelize, Profile, Subscription, SubscriptionPlan, User } from "../models";
-import { watchRadar, unwatchRadar, publishRadarPresence, radarPresence } from "../services/radar-presence.service";
+import { initializeSocket } from "../config/socket";
+import { publicDistance } from "../services/radar-proximity";
+import type { IRadarNearbyResponse } from "../interfaces/radar.interface";
 import logger from "../utils/logger";
 import { generateToken } from "../utils/jwt";
 
@@ -17,7 +21,7 @@ const schema = `radar_verification_${randomUUID().replace(/-/g, "")}`;
 const flag = "RADAR_ALLOW_UNVERIFIED_USERS";
 const origin = { latitude: -31.63, longitude: -60.70, radius: 1000 };
 const radar = "/api/radar/nearby";
-const privateLocation = /"(?:last_?)?(?:latitude|longitude|distance|meters|azimuth|coordinates|lat|lng)"\s*:/i;
+const privateLocation = /"(?:\w*(?:latitude|longitude|distance|meters|azimuth|bearing|coordinates)\w*|sector|lat|lng)"\s*:/i;
 const password = "test-password";
 let freePlan: SubscriptionPlan;
 
@@ -27,6 +31,20 @@ const auth = (user: User) => `Bearer ${generateToken({
 
 const nearby = (user: User) =>
   request(app).get(radar).query(origin).set("Authorization", auth(user)).expect(200);
+
+function assertPublicProximity({ users, signals }: IRadarNearbyResponse) {
+  for (const { lastLatitude, lastLongitude, distance, ...rest } of users) {
+    expect([lastLatitude, lastLongitude]).toStrictEqual([null, null]);
+    expect(Number.isFinite(distance)).toBe(true);
+    expect(distance).toBeGreaterThanOrEqual(50);
+    expect(JSON.stringify(rest)).not.toMatch(privateLocation);
+  }
+  for (const { distance, ...rest } of signals) {
+    expect(Number.isFinite(distance)).toBe(true);
+    expect(distance).toBeGreaterThanOrEqual(50);
+    expect(JSON.stringify(rest)).not.toMatch(privateLocation);
+  }
+}
 
 async function createUser(isVerified: boolean) {
   const user = await User.create({
@@ -111,10 +129,13 @@ it.each([
   for (const [viewer, target] of [[sender, receiver], [receiver, sender]]) {
     const discovery = await nearby(viewer);
     expect(discovery.text).not.toMatch(/google_?id/i);
-    expect(discovery.text).not.toMatch(privateLocation);
-    expect(discovery.body.data.users[0]).toMatchObject({ distanceBand: "under_1km", sector: null });
+    assertPublicProximity(discovery.body.data);
+    const context = await request(app).get(`/api/users/${target.userId}/context`).set("Authorization", auth(viewer)).expect(200);
+    expect(context.text).not.toMatch(privateLocation);
+    expect(discovery.body.data.users[0]).toMatchObject({ distance: 50 });
     expect(discovery.body.data.users.map((user: User) => user.userId)).toEqual([target.userId]);
     expect(discovery.body.data.users[0]).not.toHaveProperty("isVerified");
+    expect(discovery.body.data.users[0]).not.toHaveProperty("emailVerificationRequired");
 
     await request(app).post("/api/profile/views").set("Authorization", auth(viewer))
       .send({ viewedId: target.userId }).expect(201);
@@ -125,9 +146,9 @@ it.each([
       .send({ note: "Hola desde Radar" }).expect(201);
     const updatedDiscovery = await nearby(viewer);
     expect(updatedDiscovery.body.data.signals).toEqual(expect.arrayContaining([
-      expect.objectContaining({ signalId: signal.body.signalId, senderId: target.userId }),
+      expect.objectContaining({ signalId: signal.body.signalId, senderId: target.userId, distance: 50 }),
     ]));
-    expect(updatedDiscovery.text).not.toMatch(privateLocation);
+    assertPublicProximity(updatedDiscovery.body.data);
     const detail = await request(app).get(`/api/signals/${signal.body.signalId}`).set("Authorization", auth(viewer)).expect(200);
     expect(detail.text).not.toMatch(privateLocation);
     const sent = await request(app).post("/api/messages").set("Authorization", auth(viewer))
@@ -183,6 +204,8 @@ it("preserves visibility and distance filters and restores the previous policy w
   expect(newPending.isVisible).toBe(false);
 
   delete process.env[flag];
+  const account = await request(app).get("/api/users").set("Authorization", auth(pending)).expect(200);
+  expect(account.body.data).toMatchObject({ isVerified: false, emailVerificationRequired: true, isVisible: false });
   expect((await nearby(verified)).body.data.users).toEqual([]);
   expect((await pending.reload()).isVisible).toBe(true);
   expect(pending.isVerified).toBe(false);
@@ -220,7 +243,8 @@ it.each(["true", "false"])("keeps old positions private after saving, verifying 
   const registration = await request(app).post("/api/auth/register")
     .send({ firstName: "Radar", lastName: "Test", email, password, language: "es" }).expect(201);
   const { user, token } = registration.body.data;
-  expect(user).toMatchObject({ isVisible: false, invisibleMode: false, displayName: null });
+  const emailVerificationRequired = allow !== "true";
+  expect(user).toMatchObject({ emailVerificationRequired, isVisible: false, invisibleMode: false, displayName: null });
   const authorization = `Bearer ${token}`;
   await request(app).patch("/api/users/location").set("Authorization", authorization).send(origin).expect(200);
   const save = (displayName: string) => request(app).patch("/api/profile").set("Authorization", authorization)
@@ -229,7 +253,9 @@ it.each(["true", "false"])("keeps old positions private after saving, verifying 
   await save("🌎".repeat(51)).expect(422);
   const nickname = "🌎".repeat(50);
   const saved = await save(`  ${nickname}  `).expect(200);
-  expect(saved.body.data.User).toMatchObject({ displayName: nickname, isVisible: false });
+  expect(saved.body.data.User).toMatchObject({ displayName: nickname, isVisible: false, emailVerificationRequired });
+  const profile = await request(app).get("/api/profile").set("Authorization", authorization).expect(200);
+  expect(profile.body.data.User).toMatchObject({ isVerified: false, emailVerificationRequired });
   expect((await nearby(viewer)).body.data.users).toEqual([]);
   if (allow === "false") {
     // Simulate a legacy activation that is currently hidden by policy.
@@ -240,7 +266,7 @@ it.each(["true", "false"])("keeps old positions private after saving, verifying 
   const path = calls[calls.length - 1][0].html.match(/\/api\/auth\/verify-email\/[a-f0-9]{64}/)![0];
   await request(app).get(path).expect(302);
   const login = await request(app).post("/api/auth/login").send({ email, password }).expect(200);
-  expect(login.body.data.user).toMatchObject({ isVerified: true, isVisible: false, invisibleMode: false });
+  expect(login.body.data.user).toMatchObject({ emailVerificationRequired, isVerified: true, isVisible: false, invisibleMode: false });
   expect((await nearby(viewer)).body.data.users).toEqual([]);
 });
 
@@ -276,6 +302,7 @@ it("only publishes with explicit consent and never overrides an invisible accoun
   expect((await nearby(viewer)).body.data.users).toMatchObject([{ userId: target.userId, displayName: "Ana 🌞" }]);
   const me = await request(app).get("/api/profile").set("Authorization", auth(target)).expect(200);
   expect(Number(me.body.data.User.lastLatitude)).toBe(origin.latitude);
+  expect(Number(me.body.data.User.lastLongitude)).toBe(origin.longitude);
   await Promise.all([patch("users/visibility", { isVisible: false }).expect(200), location(activation).expect([200, 403])]);
   await patch("profile", { User: { displayName: "Nuevo", invisibleMode: false } }).expect(200);
   await location({ ...activation, latitude: 5 }).expect(403);
@@ -284,46 +311,99 @@ it("only publishes with explicit consent and never overrides an invisible accoun
   expect((await nearby(viewer)).body.data.users).toEqual([]);
 });
 
-it("uses the same coarse cell for people, signals, openings and socket invalidations", async () => {
+it.each([null, undefined, "10", -1, NaN, Infinity, -Infinity])("rejects invalid distances (%s)", value => {
+  expect(() => publicDistance(value)).toThrow("Invalid radar distance");
+});
+
+// WGS84 equatorial arc. Vary the query origin to avoid rounding stored DECIMAL coordinates.
+const longitudeAt = (meters: number) => meters * 180 / (Math.PI * 6378137);
+
+it("filters people, signals and openings by real distance before applying the public minimum", async () => {
   const viewer = await createUser(true);
   const target = await createUser(true);
   await finishProfile(viewer);
   await finishProfile(target);
+  await target.update({ lastLatitude: 0, lastLongitude: 0 });
+  await Profile.update({ showLocation: false, province: "Santa Fe" }, { where: { userId: target.userId } });
   const signal = await request(app).post("/api/signals/send").set("Authorization", auth(target))
     .send({ note: "Hola" }).expect(201);
-  const position = { latitude: 0, longitude: 0, radius: 1 };
+  const position = { latitude: 0, longitude: 0, radius: 2000 };
   const search = () => request(app).get(radar).set("Authorization", auth(viewer)).query(position).expect(200);
   const open = () => request(app).post(`/api/signals/${signal.body.signalId}/views`).set("Authorization", auth(viewer))
     .send({ openingId: randomUUID(), position });
-  const move = async (latitude: number) => {
-    const previous = radarPresence(target);
-    await target.update({ lastLatitude: latitude, lastLongitude: 0 });
-    await publishRadarPresence(previous, radarPresence(target));
-  };
-  await move(0.001);
-  const send = jest.fn();
-  const socketId = randomUUID();
-  watchRadar(socketId, { userId: viewer.userId, position: { ...position, radius: 5000 }, send });
+
+  for (const [meters, distance] of [[0, 50], [10, 50], [49, 50], [50, 50], [120, 120], [1500, 1500]]) {
+    position.longitude = longitudeAt(meters);
+    const { data } = (await search()).body;
+    assertPublicProximity(data);
+    expect(data.users).toMatchObject([{ userId: target.userId, distance, Profile: { showLocation: false, province: null } }]);
+    expect(data.signals).toMatchObject([{ senderId: target.userId, distance }]);
+  }
+  await Profile.update({ showLocation: true }, { where: { userId: target.userId } });
+  expect((await search()).body.data.users).toMatchObject([{ distance: 1500, Profile: { province: "Santa Fe" } }]);
+  position.radius = 20;
+  position.longitude = longitudeAt(19);
+  expect((await search()).body.data).toMatchObject({ users: [{ distance: 50 }], signals: [{ distance: 50 }] });
+  await open().expect(200);
+  position.longitude = longitudeAt(21);
+  expect((await search()).body.data).toMatchObject({ users: [], signals: [] });
+  await open().expect(404);
+});
+
+it("preserves the real order when public distances tie", async () => {
+  const viewer = await createUser(true);
+  const [far, near] = [await createUser(true), await createUser(true)].sort((a, b) => a.userId.localeCompare(b.userId));
+  await far.update({ isVisible: true, lastLatitude: 0, lastLongitude: longitudeAt(40) });
+  await near.update({ isVisible: true, lastLatitude: 0, lastLongitude: longitudeAt(5) });
+  const result = await request(app).get(radar).set("Authorization", auth(viewer))
+    .query({ latitude: 0, longitude: 0, radius: 50 }).expect(200);
+  expect(result.body.data.users).toMatchObject([
+    { userId: near.userId, distance: 50 }, { userId: far.userId, distance: 50 },
+  ]);
+});
+
+it("matches REST over Socket.IO and invalidates small movements without coordinates", async () => {
+  const viewer = await createUser(true);
+  const target = await createUser(true);
+  await finishProfile(target);
+  await target.update({ lastLatitude: 0, lastLongitude: 0 });
+  await request(app).post("/api/signals/send").set("Authorization", auth(target)).send({ note: "Hola" }).expect(201);
+  const position = { latitude: 0, longitude: 0, radius: 20 };
+  const rest = await request(app).get(radar).query(position).set("Authorization", auth(viewer)).expect(200);
+  expect(rest.body.data).toMatchObject({ users: [{ distance: 50 }], signals: [{ distance: 50 }] });
+  assertPublicProximity(rest.body.data);
+  const server = createServer();
+  const io = initializeSocket(server);
+  server.listen(0, "127.0.0.1");
   try {
-    const before = await search();
-    expect(before.body.data.users).toHaveLength(1);
-    expect(before.body.data.signals).toMatchObject([{ distanceBand: "under_1km", sector: null }]);
-    await open().expect(200);
-    await move(0.004);
-    expect((await search()).body.data).toEqual(before.body.data);
-    expect(send).not.toHaveBeenCalled();
-    await move(0.015);
-    expect((await search()).body.data).toMatchObject({ users: [], signals: [] });
-    await open().expect(404);
-    expect(send.mock.calls).toEqual([["location-updated", { userId: target.userId, timestamp: expect.any(Date) }]]);
-    await Profile.update({ showLocation: false, province: "Santa Fe" }, { where: { userId: target.userId } });
-    position.radius = 5000;
-    const hidden = await search();
-    expect(hidden.body.data.users).toMatchObject([{ distanceBand: null, sector: null, Profile: { province: null } }]);
-    expect(hidden.body.data.signals).toMatchObject([{ distanceBand: null, sector: null }]);
-    await move(0.1);
-    expect(send).toHaveBeenLastCalledWith("radar:visibility-changed", { userId: target.userId, isVisible: false });
+    await once(server, "listening");
+    // Engine.IO polling: 40 connects, 42 sends events and 43 acknowledges the watch.
+    const path = "/socket.io/?EIO=4&transport=polling";
+    const handshake = await request(server).get(path).expect(200);
+    const endpoint = path + "&sid=" + JSON.parse(handshake.text.slice(1)).sid;
+    const send = (packet: string) => request(server).post(endpoint).type("text/plain").send(packet).expect(200);
+    const read = async () => (await request(server).get(endpoint).timeout(3000).expect(200)).text;
+    const readEvent = async () => JSON.parse((await read()).slice(2));
+    await send("40" + JSON.stringify({ token: auth(viewer).slice(7) }));
+    expect(await read()).toMatch(/^40/);
+    await send("421" + JSON.stringify(["radar:watch", position]));
+    expect(await read()).toBe("431[true]");
+    await send("42" + JSON.stringify(["nearby:fetch", { lat: 0, lng: 0, radius: 20 }]));
+    expect(await readEvent()).toEqual(["nearby:update", rest.body.data]);
+
+    const move = (meters: number) => request(app).patch("/api/users/location").set("Authorization", auth(target))
+      .send({ latitude: 0, longitude: longitudeAt(meters) }).expect(200);
+    await move(10);
+    expect(await readEvent()).toEqual(["location-updated", { userId: target.userId, timestamp: expect.any(String) }]);
+    await move(30);
+    expect(await readEvent()).toEqual(["radar:visibility-changed", { userId: target.userId, isVisible: false }]);
+    await move(10);
+    expect(await readEvent()).toEqual(["location-updated", { userId: target.userId, timestamp: expect.any(String) }]);
+    await request(app).patch("/api/users/visibility").set("Authorization", auth(target)).send({ isVisible: false }).expect(200);
+    expect(await readEvent()).toEqual(["radar:visibility-changed", { userId: target.userId, isVisible: false }]);
+    await send("42" + JSON.stringify(["nearby:fetch", { lat: 0, lng: 0, radius: 20 }]));
+    expect(await readEvent()).toEqual(["nearby:update", { users: [], events: [], signals: [] }]);
   } finally {
-    unwatchRadar(socketId);
+    await io.close();
   }
 });

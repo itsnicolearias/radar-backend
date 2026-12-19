@@ -132,7 +132,7 @@ it("requires consent and missing names before creating an account or issuing a J
   const { user, token: session, isNewUser } = signup.body.data
   expect(isNewUser).toBe(true)
   expect(user).toMatchObject({ firstName: "Ada", lastName: "Smith", email, isVerified: true,
-    displayName: null, isVisible: false, invisibleMode: false,
+    displayName: null, isVisible: false, invisibleMode: false, emailVerificationRequired: !config.radarAllowUnverifiedUsers,
     radarInvitePending: true, username: expect.stringMatching(/^[a-z]+-\d+$/) })
   expect(verifyToken(session)).toMatchObject({ userId: user.userId, email })
   expect(verifyToken(session)).not.toHaveProperty("googleId")

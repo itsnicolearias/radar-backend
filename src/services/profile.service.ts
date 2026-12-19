@@ -6,7 +6,7 @@ import User from "../models/user.model"
 import type { IProfileResponse } from "../interfaces/profile.interface"
 import { sequelize } from "../models"
 import { getUserForUpdate, updateRadarUser } from "./user.service"
-import { radarPresence } from "./radar-presence.service"
+import { ownRadarState } from "./radar-presence.service"
 
 export const getProfileByUserId = async (userId: string): Promise<IProfileResponse> => {
   try {
@@ -29,7 +29,7 @@ export const getProfileByUserId = async (userId: string): Promise<IProfileRespon
     const user = profile.User;
     return {
       ...profile.get({ plain: true }),
-      User: user ? { ...user.get({ plain: true }), isVisible: radarPresence(user).visible } : undefined,
+      User: user ? { ...user.get({ plain: true }), ...ownRadarState(user) } : undefined,
     };
   } catch (error) {
     throw badRequest(error);
@@ -62,7 +62,7 @@ export const updateProfile = async (userId: string, data: UpdateProfileInput) =>
             attributes: { exclude: ["passwordHash", "emailVerificationToken", "googleId"] },
             transaction,
           })
-          if (updated) userInfo = { ...updated.get({ plain: true }), isVisible: radarPresence(updated).visible }
+          if (updated) userInfo = { ...updated.get({ plain: true }), ...ownRadarState(updated) }
         }
       })
     } catch (error) {

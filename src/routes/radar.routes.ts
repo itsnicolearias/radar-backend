@@ -10,22 +10,21 @@ const router = Router()
  *   schemas:
  *     RadarProximity:
  *       type: object
+ *       required: [distance]
  *       properties:
- *         distanceBand:
- *           type: string
- *           nullable: true
- *           enum: [under_1km, 1_5km, 5_10km, 10_25km, 25km_plus, null]
- *           description: Approximate distance between grid cells. Hidden when showLocation is false.
- *         sector:
- *           type: string
- *           nullable: true
- *           enum: [N, NE, E, SE, S, SW, W, NW, null]
- *           description: Approximate direction. Null for nearby or hidden locations.
+ *         distance:
+ *           type: number
+ *           minimum: 50
+ *           readOnly: true
+ *           description: Distance in meters, floored at 50 only after filtering, ordering and limiting results.
  *     RadarUser:
  *       allOf:
  *         - $ref: '#/components/schemas/RadarProximity'
  *         - type: object
+ *           required: [userId, lastLatitude, lastLongitude]
  *           properties:
+ *             lastLatitude: { type: number, nullable: true, enum: [null], readOnly: true }
+ *             lastLongitude: { type: number, nullable: true, enum: [null], readOnly: true }
  *             userId: { type: string, format: uuid }
  *             username: { type: string, nullable: true }
  *             displayName: { type: string, nullable: true }
@@ -38,11 +37,11 @@ const router = Router()
  *                 interests: { type: array, items: { type: string }, nullable: true }
  *                 province: { type: string, nullable: true }
  *                 showAge: { type: boolean }
- *                 showLocation: { type: boolean }
+ *                 showLocation: { type: boolean, description: Controls province visibility only. }
  * /api/radar/nearby:
  *   get:
  *     summary: Get nearby users, events, and signals
- *     description: Users and signals use an approximately 1.1 km grid. Only event venues retain precise coordinates and distance. Events are visible from exactly 24 hours before the start until the end. Public events and the organizer's own private events are ordered by distance and event ID.
+ *     description: PostGIS filters by actual distance. Up to 50 users are ordered by distance then user ID. Up to 50 signals are ordered newest first. Both report at least 50 meters even for a smaller radius. User coordinates are always null. Event venues retain precise coordinates and distance. Events are visible from exactly 24 hours before the start until the end. Public events and the organizer's own private events are ordered by distance and event ID.
  *     tags: [Radar]
  *     security:
  *       - bearerAuth: []

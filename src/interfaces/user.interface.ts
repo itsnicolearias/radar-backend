@@ -13,6 +13,7 @@ export interface IUserResponse {
   displayName: string | null
   birthDate: Date | null
   isVerified: boolean
+  emailVerificationRequired: boolean
   invisibleMode: boolean
   isVisible: boolean
   lastLatitude: number | null
@@ -33,6 +34,7 @@ export interface IUpdateLocationResponse {
 }
 
 export interface IUpdateUserResponse {
+  emailVerificationRequired: boolean
   userId: string
   firstName: string
   lastName: string

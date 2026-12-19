@@ -2,7 +2,7 @@
 
 | Consulta | Ventana temporal | Filtros y orden |
 | --- | --- | --- |
-| `GET /api/radar/nearby` y `nearby:fetch` por Socket.IO | `startDate <= now + 24 h` y `endDate > now` | Radar usa el origen solicitado para eventos y una [cuadrícula aproximada](radar-privacy.md) para usuarios y señales. Devuelve hasta 50 eventos dentro del radio, por distancia ascendente y luego por ID. |
+| `GET /api/radar/nearby` y `nearby:fetch` por Socket.IO | `startDate <= now + 24 h` y `endDate > now` | Radar usa el origen solicitado y la distancia real para filtrar. El [mínimo público de 50 m](radar-privacy.md) solo se aplica a usuarios y señales. Devuelve hasta 50 eventos dentro del radio, por distancia ascendente y luego por ID. |
 | `GET /api/events` | `endDate > now` | Admite `category` como coincidencia exacta. El filtro geográfico exige `latitude`, `longitude` y `radius` juntos. Ordena por distancia y luego por ID cuando hay origen, o por ID cuando se omite. |
 
 Las comparaciones se hacen con instantes UTC y la anticipación equivale a 24 horas exactas. Un evento que empieza en 25 horas puede aparecer en la pestaña Eventos. Un festival permanece visible durante toda su duración. Al alcanzar la fecha de fin, el listado y Radar lo excluyen. Los registros históricos sin fecha de fin quedan fuera de ambos listados.
