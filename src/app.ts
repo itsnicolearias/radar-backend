@@ -16,7 +16,8 @@ const app: Application = express()
 app.use("/api/docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec))
 
 app.use(
-  morgan("combined", {
+  // Query strings and referrers may contain the caller's exact GPS position.
+  morgan(":method :status :response-time ms", {
     stream: {
       write: (message: string) => {
         logger.info(message.trim())

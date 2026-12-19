@@ -1,31 +1,24 @@
 import type { EventAttributes } from "./event.interface"
-import { ISignalResponse } from "./signal.interface"
+import type { ISignalResponse } from "./signal.interface"
+import type { IUserPublicContext } from "./user.interface"
 
-export interface IRadarUserProfile {
-  photoUrl: string | null
-  bio: string | null
-  age: number | null
-  interests: string[] | null
+export interface IRadarUserResponse extends IUserPublicContext {
+  lastLatitude: null
+  lastLongitude: null
+  distance: number
 }
 
-export interface IRadarUserResponse {
-  userId: string
-  firstName: string
-  lastName: string
-  email: string
-  displayName: string | null
-  username: string | null
-  birthDate: Date | null
-  isVerified: boolean
-  lastLatitude: number | null
-  lastLongitude: number | null
-  lastSeenAt: Date | null
+export interface IRadarSignalResponse extends Omit<ISignalResponse, "updatedAt"> {
   distance: number
-  Profile: IRadarUserProfile
+  Sender: {
+    userId: string
+    displayName: string | null
+    Profile: { photoUrl: string | null }
+  }
 }
 
 export interface IRadarNearbyResponse {
   users: IRadarUserResponse[]
   events: (EventAttributes & { distance?: number })[]
-  signals: ISignalResponse[]
+  signals: IRadarSignalResponse[]
 }

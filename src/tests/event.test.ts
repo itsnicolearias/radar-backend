@@ -560,9 +560,13 @@ describe("Event API", () => {
     expect(nearby.status).toBe(200);
     expect(nearby.body.data).toMatchObject({
       events: [{ eventId: event.eventId, distance: expect.any(Number) }],
-      users: [{ userId: visitor, lastLatitude: 0, lastLongitude: 0.027, distance: expect.any(Number) }],
-      signals: [{ senderId: visitor, distance: expect.any(Number) }],
+      users: [{ userId: visitor, distance: nearby.body.data.events[0].distance, lastLatitude: null, lastLongitude: null }],
+      signals: [{ senderId: visitor, distance: nearby.body.data.events[0].distance }],
     });
+    const samePoint = await insertEvent({ longitude: 0, latitude: 0 });
+    expect((await radarQuery(1)).body.data.events).toMatchObject([
+      { eventId: samePoint.eventId, latitude: 0, longitude: 0, distance: 0 },
+    ]);
     expect((await radarQuery(10_000)).status).toBe(200);
     expect((await radarQuery(10_001)).status).toBe(403);
     const geoList = (radius: number) => request(app).get(events).set("Authorization", auth(owner)).query({ ...origin, radius, all: true });

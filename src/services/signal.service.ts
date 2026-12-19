@@ -9,10 +9,12 @@ import type { GeoQueryInput } from '../schemas/geo.schema';
 import type { OpenSignalInput } from '../schemas/signal.schema';
 import { getMaxSearchRadius } from './subscription-radius.service';
 import { radarPresence } from './radar-presence.service';
+import type { IRadarSignalResponse } from '../interfaces/radar.interface';
+import { publicDistance } from './radar-proximity';
 
 const SIGNAL_LIFETIME = 24 * 60 * 60 * 1000;
 
-function forViewer(signal: ISignalResponse, viewerId: string) {
+function forViewer<T extends Pick<ISignalResponse, "senderId" | "viewCount">>(signal: T, viewerId: string) {
   if (signal.senderId === viewerId) return signal;
   const visible = { ...signal };
   delete visible.viewCount;
@@ -20,7 +22,7 @@ function forViewer(signal: ISignalResponse, viewerId: string) {
 }
 
 class SignalService {
-  async getNearbySignals(viewerId: string, { latitude, longitude, radius }: GeoQueryInput): Promise<ISignalResponse[]> {
+  async getNearbySignals(viewerId: string, { latitude, longitude, radius }: GeoQueryInput): Promise<IRadarSignalResponse[]> {
     try {
       const twentyFourHoursAgo = new Date(Date.now() - SIGNAL_LIFETIME).toISOString();
 
@@ -52,14 +54,14 @@ class SignalService {
           AND u.is_visible IS TRUE AND u.invisible_mode IS FALSE
           AND u.last_latitude BETWEEN -90 AND 90 AND u.last_longitude BETWEEN -180 AND 180
           AND ST_DWithin(
-          ST_MakePoint(:lng, :lat)::geography,
-          ST_MakePoint(u.last_longitude, u.last_latitude)::geography,
-          :radius
-        )
+            ST_MakePoint(:lng, :lat)::geography,
+            ST_MakePoint(u.last_longitude, u.last_latitude)::geography,
+            :radius
+          )
         ORDER BY s.created_at DESC
         LIMIT 50`;
 
-      const signals = await sequelize.query<ISignalResponse>(sql, {
+      const signals = await sequelize.query<IRadarSignalResponse>(sql, {
         replacements: {
           lng: longitude,
           lat: latitude,
@@ -71,7 +73,10 @@ class SignalService {
         nest: true,
       });
 
-      return signals.map(signal => forViewer(signal, viewerId));
+      return signals.map(signal => ({
+        ...forViewer(signal, viewerId),
+        distance: publicDistance(signal.distance),
+      }));
     } catch (error) {
       throw badRequest(error);
     }

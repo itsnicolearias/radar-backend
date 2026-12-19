@@ -7,9 +7,9 @@ import { radarPresence, radarVerificationFilter } from "./radar-presence.service
 
 const PAGE_SIZE = 20;
 const publicUserAttributes = ["userId", "username", "displayName"];
-const contextUserAttributes = [...publicUserAttributes, "isVerified", "isVisible", "invisibleMode"];
+export const contextUserAttributes = [...publicUserAttributes, "isVerified", "isVisible", "invisibleMode"];
 
-const publicProfileInclude = () => ({
+export const publicProfileInclude = () => ({
   model: Profile,
   as: "Profile",
   attributes: ["photoUrl", "bio", "age", "interests", "province", "showAge", "showLocation"],
@@ -22,10 +22,6 @@ export const publicUserInclude = (as: "Sender" | "Receiver"): IncludeOptions => 
   attributes: contextUserAttributes,
   include: [publicProfileInclude()],
 });
-
-export function visibleAge<T extends { age?: number | null; showAge?: boolean }>(profile?: T | null) {
-  return profile && { ...profile, age: profile.showAge === true ? profile.age ?? null : null };
-}
 
 export function publicUserContext(user: User): IUserPublicContext {
   const profile = user.Profile;
@@ -78,13 +74,5 @@ export async function searchUsers(userId: string, { q, page }: UserSearchInput) 
       Profile: { photoUrl: user.Profile?.photoUrl ?? null },
     })),
     hasMore: users.length > PAGE_SIZE,
-  };
-}
-
-export function serializeParticipant(user?: User) {
-  if (!user) return undefined;
-  return {
-    ...user.get({ plain: true }),
-    Profile: visibleAge(user.Profile?.get({ plain: true })) ?? null,
   };
 }

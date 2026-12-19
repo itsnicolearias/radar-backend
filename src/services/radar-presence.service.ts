@@ -10,7 +10,7 @@ type Coordinates = Pick<GeoQueryInput, "latitude" | "longitude">;
 type Presence = { userId: string; visible: boolean; coordinates: Coordinates | null };
 type RadarEvent =
   | { userId: string; isVisible: boolean }
-  | { userId: string; latitude: number; longitude: number; timestamp: Date };
+  | { userId: string; timestamp: Date };
 type Watch = {
   userId: string;
   position: GeoQueryInput;
@@ -37,6 +37,15 @@ export function radarPresence(user: User): Presence {
     userId: user.userId,
     visible: canParticipateInRadar(user) && user.isVisible === true && user.invisibleMode === false,
     coordinates: hasLocation ? { latitude, longitude } : null,
+  };
+}
+
+// Only for the authenticated account. Email policy is independent of verification status.
+export function ownRadarState(user: User) {
+  return {
+    isVisible: radarPresence(user).visible,
+    invisibleMode: user.invisibleMode,
+    emailVerificationRequired: !config.radarAllowUnverifiedUsers,
   };
 }
 
@@ -90,7 +99,7 @@ async function notifyObservers(previous: Presence, current: Presence) {
     if ((visibilityChanged || !isNearby) && (wasNearby || isNearby)) {
       observer.send("radar:visibility-changed", { userId: current.userId, isVisible: Boolean(isNearby) });
     } else if (after && isNearby) {
-      observer.send("location-updated", { ...after, userId: current.userId, timestamp: new Date() });
+      observer.send("location-updated", { userId: current.userId, timestamp: new Date() });
     }
   }
 }
@@ -99,9 +108,10 @@ export function publishRadarPresence(previous: Presence, current: Presence) {
   // Serialize notifications for a given user so a slower query cannot publish out of order.
   const pending = (presenceUpdates.get(current.userId) ?? Promise.resolve())
     .then(() => notifyObservers(previous, current))
-    .catch((error: unknown) => logger.error("Error publishing radar presence", error));
+    .catch(() => logger.error("Error publishing radar presence"));
   presenceUpdates.set(current.userId, pending);
   void pending.then(() => {
     if (presenceUpdates.get(current.userId) === pending) presenceUpdates.delete(current.userId);
   });
+  return pending;
 }

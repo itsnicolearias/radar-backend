@@ -130,17 +130,18 @@ The Swagger UI provides:
 - `POST /api/auth/resend-verification` - Resend verification email
 
 ### Users
-- `GET /api/users/:id` - Get user by ID
-- `PATCH /api/users/:id` - Update user
-- `PATCH /api/users/:id/location` - Update user location
+- `GET /api/users` - Get the authenticated account
+- `PATCH /api/users` - Update the authenticated account
+- `PATCH /api/users/location` - Update private coordinates and optionally activate Radar
+- `PATCH /api/users/visibility` - Explicit visibility control
+- `GET /api/radar/nearby` - [Distance in meters, null third-party coordinates and explicit activation](DOCS/radar-privacy.md)
 
 ### Profiles
 - `POST /api/profile/photo` - Upload or replace your profile image (multipart field `image`, JPEG/PNG/WebP, max 5 MB)
 - `GET /api/get-signed-url` - Existing AWS S3 signed upload URL (`IMAGE_STORAGE_PROVIDER=s3`)
-- `GET /api/profiles/:userId` - Get user profile
-- `POST /api/profiles` - Create profile
-- `PATCH /api/profiles/:userId` - Update profile
-- `DELETE /api/profiles/:userId` - Delete profile
+- `GET /api/profile` - Get your profile, effective visibility and Radar email policy (`data.User.emailVerificationRequired`)
+- `PATCH /api/profile` - Update your profile or nickname
+- `DELETE /api/profile` - Delete your profile
 
 ### Connections
 - `POST /api/connections` - Send connection request
@@ -164,7 +165,9 @@ The Swagger UI provides:
 ## Socket.io Events
 
 ### Client to Server
-- `update-location` - Update user location
+- `nearby:fetch` - Request nearby results with `{ lat, lng, radius }`
+- `radar:watch` / `radar:unwatch` - Subscribe with `{ latitude, longitude, radius }` or stop listening for changes
+- `update-location` - Update private coordinates without activating Radar
 - `send-message` - Send real-time message
 - `connection-request` - Send connection request
 - `connection-accepted` - Accept connection
@@ -172,7 +175,9 @@ The Swagger UI provides:
 - `stop-typing` - User stopped typing
 
 ### Server to Client
-- `location-updated` - Location was updated
+- `nearby:update` - Same payload as REST `data`. People and signals report at least 50 m after filtering by real distance
+- `radar:visibility-changed` - Remove hidden results and refresh the active search
+- `location-updated` - Refresh nearby results. Contains only `userId` and `timestamp`
 - `new-message` - New message received
 - `new-connection-request` - New connection request
 - `connection-request-accepted` - Connection accepted

@@ -20,6 +20,20 @@ it("loads route operations and schema annotations when paths use Windows separat
     "/api/signals/{id}": { get: expect.any(Object) },
   })
   expect(spec.components?.schemas).toMatchObject({
+    User: { properties: { emailVerificationRequired: { type: "boolean", readOnly: true } } },
+    RadarProximity: {
+      required: ["distance"],
+      properties: { distance: { type: "number", minimum: 50 } },
+    },
+    RadarUser: {
+      allOf: [
+        { $ref: "#/components/schemas/RadarProximity" },
+        { properties: {
+          lastLatitude: { nullable: true, enum: [null] },
+          lastLongitude: { nullable: true, enum: [null] },
+        } },
+      ],
+    },
     Event: expect.any(Object),
     ImportedEventEdit: expect.any(Object),
     Signal: expect.objectContaining({

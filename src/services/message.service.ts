@@ -10,11 +10,11 @@ import type {
 } from "../interfaces/message.interface"
 import { getNearbyUsers } from './radar.service';
 import { sequelize } from '../models';
-import { getUserById } from './user.service';
+import { radarPresence } from "./radar-presence.service";
 import { createNotification } from './notification.service';
 import { NotificationType } from '../interfaces/notification.interface';
 
-import { publicUserContext, serializeParticipant } from "./user-directory.service";
+import { publicUserContext, publicUserInclude, contextUserAttributes } from "./user-directory.service";
 
 export const sendMessage = async (senderId: string, data: SendMessageInput): Promise<IMessageResponse> => {
   const sender = await User.scope("personal").findByPk(senderId, { include: "Profile" });
@@ -32,10 +32,6 @@ export const sendMessage = async (senderId: string, data: SendMessageInput): Pro
 
   let signal: Signal | null = null;
   if (data.signalId) {
-    /*if (!sender.isVisible) {
-      throw badRequest("You cannot reply to signals while invisible");
-    } */
-
     if (sender.lastLatitude == null || sender.lastLongitude == null) {
       throw badRequest("Your location is not available");
     }
@@ -49,13 +45,10 @@ export const sendMessage = async (senderId: string, data: SendMessageInput): Pro
     }
 
     if (signal.senderId !== receiver.userId) {
-      const radarConnections = receiver.lastLatitude === null || receiver.lastLongitude === null
-        ? []
-        : await getNearbyUsers(receiver.userId, {
-          latitude: Number(receiver.lastLatitude),
-          longitude: Number(receiver.lastLongitude),
-          radius: 5000,
-        });
+      const { visible, coordinates } = radarPresence(receiver);
+      const radarConnections = visible && coordinates
+        ? await getNearbyUsers(receiver.userId, { ...coordinates, radius: 5000 })
+        : [];
       const signalSenderId = signal.senderId;
       if (!radarConnections.some((connection) => connection.userId === signalSenderId)) {
         throw badRequest("Signal does not belong to the receiver or is not in their radar");
@@ -124,8 +117,6 @@ export const getRecentConversations = async (
       order: [['createdAt', 'DESC']],
     })
 
-    const logguedUser = await getUserById(userId);
-
     // 2️⃣ Agrupar por el otro usuario
     const seen = new Set<string>()
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -139,27 +130,7 @@ export const getRecentConversations = async (
       seen.add(otherUserId)
 
       const otherUser = await User.scope("personal").findByPk(otherUserId, {
-        attributes: {
-          exclude: ["passwordHash", "emailVerificationToken", "googleId", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
-          include: [
-            [
-              sequelize.fn(
-                'ST_Distance',
-                sequelize.cast(
-                  sequelize.fn('ST_MakePoint', logguedUser.lastLongitude, logguedUser.lastLatitude),
-                  'geography'
-                ),
-                sequelize.cast(
-                  sequelize.fn('ST_MakePoint', sequelize.col('last_longitude'), sequelize.col('last_latitude')),
-                  'geography'
-                )
-              ),
-              'distance',
-            ],
-            "userId", "displayName"
-          ],
-          
-        }, 
+        attributes: contextUserAttributes,
         include: [
           {
             model: Profile,
@@ -187,7 +158,7 @@ export const getRecentConversations = async (
 
       conversations.push({
         conversationId: `${userId}-${otherUserId}`,
-        user: serializeParticipant(otherUser),
+        user: publicUserContext(otherUser),
         lastMessage: {
           content: msg.content,
           createdAt: msg.createdAt,
@@ -211,8 +182,6 @@ export const getRecentConversations = async (
 
 export const getMessagesBetweenUsers = async (userId1: string, userId2: string) => {
   try {
-    const logguedUser = await getUserById(userId1);
-
     const messages = await Message.findAll({
       where: {
         [Op.or]: [
@@ -226,68 +195,8 @@ export const getMessagesBetweenUsers = async (userId1: string, userId2: string) 
         },
       },
       include: [
-        {
-          model: User,
-          as: "Sender",
-          where: { accountType: "personal" },
-          attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "googleId", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
-            include: [
-              [
-                sequelize.fn(
-                  'ST_Distance',
-                  sequelize.cast(
-                    sequelize.fn('ST_MakePoint', logguedUser.lastLongitude, logguedUser.lastLatitude),
-                    'geography'
-                  ),
-                  sequelize.cast(
-                    sequelize.fn('ST_MakePoint', sequelize.col('Sender.last_longitude'), sequelize.col('Sender.last_latitude')),
-                    'geography'
-                  )
-                ),
-                'distance',
-              ],
-            ],
-          }, 
-          include: [
-            {
-              model: Profile,
-              as: "Profile",
-              attributes: ["photoUrl", "bio", "age", "interests", "province", "showAge", "showLocation"],
-            },
-          ],
-        },
-        {
-          model: User,
-          as: "Receiver",
-          where: { accountType: "personal" },
-          attributes: {
-            exclude: ["passwordHash", "emailVerificationToken", "googleId", "isVerified", "email", "birthDate", "firstName", "lastName", "radarInvitePending"],
-            include: [
-              [
-                sequelize.fn(
-                  'ST_Distance',
-                  sequelize.cast(
-                    sequelize.fn('ST_MakePoint', logguedUser.lastLongitude, logguedUser.lastLatitude),
-                    'geography'
-                  ),
-                  sequelize.cast(
-                    sequelize.fn('ST_MakePoint', sequelize.col('Receiver.last_longitude'), sequelize.col('Receiver.last_latitude')),
-                    'geography'
-                  )
-                ),
-                'distance',
-              ],
-            ],
-          }, 
-          include: [
-            {
-              model: Profile,
-              as: "Profile",
-              attributes: ["photoUrl", "bio", "age", "interests", "province", "showAge", "showLocation"],
-            },
-          ],
-        },
+        publicUserInclude("Sender"),
+        publicUserInclude("Receiver"),
         { association: "Signal", attributes: { exclude: ["viewCount"] } },
       ],
       order: [["createdAt", "ASC"]],
@@ -295,8 +204,8 @@ export const getMessagesBetweenUsers = async (userId1: string, userId2: string) 
 
     return messages.map((message) => ({
       ...message.get({ plain: true }),
-      Sender: serializeParticipant(message.Sender),
-      Receiver: serializeParticipant(message.Receiver),
+      Sender: message.Sender && publicUserContext(message.Sender),
+      Receiver: message.Receiver && publicUserContext(message.Receiver),
     }));
   } catch (error) {
     throw badRequest(error);

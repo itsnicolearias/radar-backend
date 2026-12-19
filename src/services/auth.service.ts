@@ -13,11 +13,11 @@ import { UserAttributes } from "../interfaces/user.interface"
 import type { IResendVerificationEmailResponse, IVerifyEmailResponse } from "../interfaces/auth.interface"
 import { sendVerificationEmail } from "./email.service"
 import { DEFAULT_LANGUAGE } from "../interfaces/profile.interface"
-import { publishRadarPresence, radarPresence } from "./radar-presence.service"
+import { ownRadarState, radarPresence } from "./radar-presence.service"
 
 export interface AuthResponse {
   token: string
-  user: Partial<UserAttributes>
+  user: Partial<UserAttributes> & ReturnType<typeof ownRadarState>
 }
 
 export function emailMatches(email: string) {
@@ -86,7 +86,8 @@ export function authResponse(user: User): AuthResponse {
       lastName: user.lastName,
       email: user.email,
       isVerified: user.isVerified,
-      displayName: user.displayName,
+      displayName: user.displayName ?? null,
+      ...ownRadarState(user),
       username: user.username,
       radarInvitePending: user.radarInvitePending,
       birthDate: user.birthDate,
@@ -172,15 +173,28 @@ export const verifyEmail = async (token: string): Promise<IVerifyEmailResponse> 
   try {
     const hashedToken = crypto.createHash("sha256").update(token).digest("hex");
 
-    const user = await User.scope("personal").findOne({ where: { emailVerificationToken: hashedToken }, include: "Profile" })
+    return await sequelize.transaction(async transaction => {
+      const user = await User.scope("personal").findOne({
+        where: { emailVerificationToken: hashedToken },
+        include: "Profile",
+        transaction,
+        lock: { level: transaction.LOCK.UPDATE, of: User },
+      })
 
-    if (!user || !user.Profile) {
-      throw notFound("Invalid or expired verification token")
-    }
+      if (!user?.Profile) throw notFound("Invalid or expired verification token")
 
-    if (user.isVerified) {
+      const alreadyVerified = user.isVerified
+      if (!alreadyVerified) {
+        // A previously enabled account may now be hidden by the verification policy.
+        // Verifying an email must never turn that stored preference into a publication.
+        await user.update({
+          isVisible: radarPresence(user).visible,
+          isVerified: true,
+          emailVerificationToken: null,
+        }, { transaction })
+      }
       return {
-        message: "Email already verified",
+        message: alreadyVerified ? "Email already verified" : "Email verified successfully",
         user: {
           userId: user.userId,
           firstName: user.firstName,
@@ -191,33 +205,10 @@ export const verifyEmail = async (token: string): Promise<IVerifyEmailResponse> 
           username: user.username,
           radarInvitePending: user.radarInvitePending,
           birthDate: user.birthDate,
+          language: user.Profile.language,
         },
       }
-    }
-
-    const previous = radarPresence(user);
-    await user.update({
-      isVerified: true,
-      emailVerificationToken: null,
-      isVisible: Boolean(user.displayName?.trim()) && !user.invisibleMode,
-    });
-    publishRadarPresence(previous, radarPresence(user));
-
-    return {
-      message: "Email verified successfully",
-      user: {
-        userId: user.userId,
-        firstName: user.firstName,
-        lastName: user.lastName,
-        email: user.email,
-        isVerified: user.isVerified,
-        displayName: user.displayName,
-        username: user.username,
-        radarInvitePending: user.radarInvitePending,
-        birthDate: user.birthDate,
-        language: user.Profile.language,
-      },
-    }
+    })
   } catch (error) {
     throw badRequest(error);
   }
